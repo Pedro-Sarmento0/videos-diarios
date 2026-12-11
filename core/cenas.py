@@ -52,7 +52,7 @@ def cena3d(sp,k,p,t):
     cam=R.Cam(tgt,dist-1.3*e if dr>0 else dist-1.3*(1-e),yaw=(.16-.22*e) if dr>0 else (-.2+.2*e),pitch=.14,focal=3150)
     TOP=1.30;ms=list(setf());blobs=[];chars=sp['chars'];dois=len(chars)>1
     for i,c in enumerate(chars):
-        mv=smooth(.05,.6,p);x=(c['x0']+(c['x1']-c['x0'])*mv)*1.25;anda=abs(c['x1']-c['x0'])>.01 and .05<p<.6
+        mv=smooth(.05,.6,p);x=(c['x0']+(c['x1']-c['x0'])*mv)*1.1;anda=abs(c['x1']-c['x0'])>.01 and .05<p<.6
         outro=[o for j,o in enumerate(chars) if j!=i];lado=0
         if outro: lado=1 if (outro[0]['x0']+outro[0]['x1'])/2>(c['x0']+c['x1'])/2 else -1
         mood=c['humor2'] if (c['humor2'] and p>.5) else c['humor']
