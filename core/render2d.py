@@ -90,19 +90,65 @@ def poe(im,who,mood,x,y,s,t,tear=False,flip=False):
     if flip: b=b.transpose(Image.FLIP_LEFT_RIGHT)
     im.alpha_composite(b,(int(x-180*s),int(y-590*s*br)))
 def cena2d(sp,k,p,t):
-    """sp = dict da cena (veja cenas.interpreta)"""
     im=fundo(sp['cenario']).copy();d=ImageDraw.Draw(im)
-    chars=sp['chars'];esc=1.5 if len(chars)==1 else 1.3
-    mx=sp['mesa']
-    if mx is not None:
-        base=1230 if sp['cenario']!='porta_tarde' else 1230
-        n=mx;xs=[540] if n==1 else [450,630] if n==2 else []
-        if sp['cenario']!='porta_tarde': mesa(d,base,xs)
+    chars=sp['chars'];esc=1.5 if len(chars)==1 else 1.3;objs=sp['objs']
+    base=1230
+    if sp['mesa'] is not None and sp['cenario']!='porta_tarde':
+        n=sp['mesa'];xs=[540] if n==1 else [450,630] if n==2 else []
+        mesa(d,base,xs)
         if sp['papel']: papel(d,base-4)
+    aderecos_chao(d,objs)
+    px=540
     for c in chars:
         a=c['x0']+(c['x1']-c['x0'])*min(1,p*1.8)
         mood=c['humor2'] if (c['humor2'] and p>.5) else c['humor']
         poe(im,c['quem'],mood,540+a*300,1520,esc,t,tear=c['chora'] and p>.45)
+        if c is chars[0]: px=540+a*300
+    if sp['mesa'] is not None and sp['cenario']!='porta_tarde': aderecos_mesa(d,objs,base)
+    aderecos2d(im,d,objs,px,1520,esc)
     z=1.02+.09*(p if k%2==0 else 1-p);cw,ch=W/z,H/z;x=(W-cw)/2;y=(H-ch)*.6
     return im.resize((W,H),Image.BILINEAR,box=(x,y,x+cw,y+ch))
 fim2d=grad((30,22,40),(90,55,70))
+
+def aderecos2d(im,d,objs,x,y,esc):
+    """x,y = posição do personagem principal (pés); objetos de mão aparecem na frente do peito"""
+    C=(250,246,230,255)
+    def mao(kind,cx,cy):
+        if kind in('bilhete','carta'):
+            d.rounded_rectangle((cx-110,cy-95,cx+110,cy+95),8,fill=(255,246,220,255),outline=INKL,width=4)
+            for i in range(4): d.line((cx-80,cy-60+i*36,cx+(80 if i<3 else 20),cy-60+i*36),fill=(110,78,92,255),width=6)
+            if kind=='carta': d.polygon([(cx-110,cy-95),(cx,cy-10),(cx+110,cy-95)],outline=INKL,fill=(238,224,196,255))
+        elif kind=='foto':
+            d.rounded_rectangle((cx-95,cy-120,cx+95,cy+120),8,fill=(176,120,60,255),outline=INKL,width=4);d.rectangle((cx-72,cy-96,cx+72,cy+96),fill=(246,236,216,255))
+            d.ellipse((cx-28,cy-70,cx+28,cy-14),fill=(236,176,140,255));d.rectangle((cx-48,cy-8,cx+48,cy+80),fill=(60,110,130,255))
+        elif kind=='telefone':
+            d.rounded_rectangle((cx-34,cy-62,cx+34,cy+62),10,fill=(30,34,44,255),outline=INKL,width=3);d.rectangle((cx-27,cy-50,cx+27,cy+48),fill=(110,150,200,255))
+        elif kind=='caixa':
+            d.rectangle((cx-90,cy-60,cx+90,cy+70),fill=(196,70,86,255),outline=INKL,width=4);d.rectangle((cx-14,cy-60,cx+14,cy+70),fill=(250,214,120,255))
+            d.ellipse((cx-44,cy-98,cx,cy-58),outline=(250,214,120,255),width=10);d.ellipse((cx,cy-98,cx+44,cy-58),outline=(250,214,120,255),width=10)
+        elif kind=='guardachuva':
+            d.polygon([(cx+150,cy-250),(cx+185,cy-250),(cx+205,cy+120),(cx+130,cy+120)],fill=(190,50,60,255),outline=INKL);d.line((cx+168,cy+120,cx+168,cy+210),fill=INKL,width=10);d.arc((cx+168,cy+190,cx+205,cy+230),0,180,fill=INKL,width=10)
+    for k in('bilhete','carta','foto','telefone','caixa','guardachuva'):
+        if k in objs: mao(k,int(x)+(70 if k=='telefone' else 0),int(y-(560 if k=='telefone' else 300)*esc/1.5 if k!='guardachuva' else y-380*esc/1.5))
+def aderecos_mesa(d,objs,base):
+    if 'bolo' in objs:
+        d.rounded_rectangle((445,base-130,635,base-4),12,fill=(222,170,110,255),outline=INKL,width=4);d.rounded_rectangle((435,base-165,645,base-118),14,fill=(255,236,226,255),outline=INKL,width=4)
+        d.rectangle((536,base-215,544,base-165),fill=(240,120,120,255));d.ellipse((530,base-240,550,base-212),fill=(255,190,70,255))
+    if 'panela' in objs:
+        d.rounded_rectangle((430,base-170,650,base-4),24,fill=(176,176,186,255),outline=INKL,width=4);d.rectangle((420,base-185,660,base-168),fill=(120,120,130,255))
+        d.arc((380,base-140,432,base-80),90,270,fill=INKL,width=8);d.arc((648,base-140,700,base-80),270,90,fill=INKL,width=8)
+    if 'pao' in objs:
+        d.ellipse((410,base-110,670,base-4),fill=(196,128,68,255),outline=INKL,width=4)
+        for i in(-1,0,1): d.line((540+i*60-14,base-92,540+i*60+14,base-40),fill=(226,176,112,255),width=8)
+    if 'flores' in objs:
+        d.polygon([(500,base-4),(580,base-4),(595,base-96),(485,base-96)],fill=(120,150,170,255),outline=INKL,width=4)
+        for i,(dx,dy,c) in enumerate([(-50,-190,(240,90,100,255)),(0,-230,(250,210,90,255)),(50,-185,(240,130,170,255)),(-18,-150,(250,250,246,255)),(30,-160,(250,160,70,255))]):
+            d.line((540,base-96,540+dx,base+dy+30),fill=(70,130,70,255),width=7);d.ellipse((540+dx-26,base+dy-26+30,540+dx+26,base+dy+26+30),fill=c,outline=INKL,width=3)
+def aderecos_chao(d,objs):
+    if 'mala' in objs:
+        d.rounded_rectangle((760,1330,960,1500),30,fill=(156,74,52,255),outline=INKL,width=4);d.arc((820,1280,900,1350),180,360,fill=INKL,width=10)
+        for xx in(800,920): d.line((xx,1335,xx,1495),fill=(104,48,36,255),width=8)
+    if 'vestido' in objs:
+        d.line((800,560,800,610),fill=(160,160,170,255),width=6);d.polygon([(800,610),(760,790),(700,1010),(900,1010),(840,790)],fill=(236,150,180,255),outline=INKL,width=4)
+    if 'flores' in objs and 'mesa' not in objs:
+        pass

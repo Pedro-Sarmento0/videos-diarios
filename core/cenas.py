@@ -2,6 +2,7 @@
 import re,math
 import numpy as np
 from comum import W,H
+OBJETOS=('bilhete','carta','foto','telefone','caixa','guardachuva','bolo','panela','pao','flores','mala','vestido')
 CENARIOS=('cozinha_manha','cozinha_noite','porta_tarde','porta_noite','porta_manha')
 def interpreta(c):
     """c = (cenario, personagens, props, legenda)
@@ -12,12 +13,15 @@ def interpreta(c):
     for tok in pers.split():
         m=re.fullmatch(r'(mae|filha):(\w+)(?:/(\w+))?@(-?[\d.]+)(?:>(-?[\d.]+))?(!)?',tok);assert m,tok
         q,h,h2,x0,x1,ch=m.groups();x0=float(x0);chars.append(dict(quem=q,humor=h,humor2=h2,x0=x0,x1=float(x1) if x1 else x0,chora=bool(ch)))
-    mesa=None;papel=False;aberta=False
+    mesa=None;papel=False;aberta=False;objs=set()
     for pr in props.split():
         if pr.startswith('mesa'): mesa=int(pr[4:] or 0)
         elif pr=='papel': papel=True
         elif pr=='aberta': aberta=True
-    return dict(cenario=cen,chars=chars,mesa=mesa,papel=papel,aberta=aberta,legenda=leg)
+        else:
+            assert pr in OBJETOS,pr;objs.add(pr)
+    if mesa is None and objs&{'bolo','panela','pao','flores'}: mesa=0
+    return dict(cenario=cen,chars=chars,mesa=mesa,papel=papel,aberta=aberta,legenda=leg,objs=objs)
 def smooth(a,b,x): u=min(1,max(0,(x-a)/(b-a)));return u*u*(3-2*u)
 
 # ------------------------------------------------------------------ 3D
@@ -49,6 +53,7 @@ def cena3d(sp,k,p,t):
     tgt={'cozinha_manha':(.05,2.18,0),'cozinha_noite':(.0,2.12,0),'porta_tarde':(.0,2.14,0),'porta_noite':(.0,2.1,0),'porta_manha':(.0,2.1,0)}[n]
     dist={'cozinha_manha':10.9,'cozinha_noite':11.0,'porta_tarde':10.9,'porta_noite':10.6,'porta_manha':11.2}[n]
     dr=1 if k%2==0 else -1;e=smooth(0,1,p)
+    if len(sp['chars'])==1 and sp['objs']&{'bilhete','carta','foto','caixa','telefone','guardachuva'}: dist=dist*.78
     cam=R.Cam(tgt,dist-1.3*e if dr>0 else dist-1.3*(1-e),yaw=(.16-.22*e) if dr>0 else (-.2+.2*e),pitch=.14,focal=3150)
     TOP=1.30;ms=list(setf());blobs=[];chars=sp['chars'];dois=len(chars)>1
     for i,c in enumerate(chars):
@@ -70,6 +75,22 @@ def cena3d(sp,k,p,t):
             ms+=R.cup(x,top,zt+.08,1 if j else -1,band=(52,128,140) if j else (190,92,76));steam.append((x,top+.3,zt+.08,.6))
         blobs.append((0,0,zt,.9,.65,.35))
         if sp['papel']: ms+=R.rbox((0,top+.03,zt+.1),(.55,.03,.4),(242,232,212),r=.01)
+    ob=sp['objs'];zt2=zt if sp['mesa'] is not None else 0;tp=(topo+.016) if sp['mesa'] is not None else 0
+    if sp['mesa'] is not None:
+        if 'bolo' in ob: ms+=R.bolo(0,tp,zt)
+        if 'panela' in ob: ms+=R.panela(0,tp,zt+.05)
+        if 'pao' in ob: ms+=R.pao(0,tp,zt+.05)
+        if 'flores' in ob: ms+=R.flores(.9,tp,zt)
+        if 'bolo' in ob or 'panela' in ob or 'pao' in ob: steam.append((0,tp+.5,zt,.8))
+    if 'mala' in ob: ms+=R.suitcase((1.25,.39,.5),.5)
+    if 'vestido' in ob: ms+=R.vestido((1.5,1.35,-.5))
+    if chars:
+        hx=chars[0]['x0']*1.1
+        if 'bilhete' in ob or 'carta' in ob: ms+=R.note((hx,1.8,.62),.05,1.4)
+        if 'foto' in ob: ms+=R.moldura((hx,1.62,.6),0.)
+        if 'caixa' in ob: ms+=R.caixa(hx,1.38,.55)
+        if 'telefone' in ob: ms+=R.telefone((hx+.55,2.4,.4),-.3)
+        if 'guardachuva' in ob: ms+=R.guardachuva((hx+.95,2.1,.45),-.08)
     door={'porta_tarde':R.D2,'porta_noite':R.D3,'porta_manha':R.D4}.get(n)
     if door:
         ang=(-1.75 if n=='porta_tarde' else 2.05)*(1 if sp['aberta'] else 0)
