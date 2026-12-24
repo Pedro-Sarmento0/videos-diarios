@@ -1,0 +1,137 @@
+// Short vertical no visual "personagens 2D em mundo 3D": contorno de tinta, desfoque de lente e câmera que desliza.
+import React, { useMemo } from "react";
+import * as THREE from "three";
+import { AbsoluteFill, useCurrentFrame } from "remotion";
+import { ThreeCanvas } from "@remotion/three";
+import { useThree } from "@react-three/fiber";
+import { EffectComposer } from "@react-three/postprocessing";
+import { ToneMappingEffect, ToneMappingMode } from "postprocessing";
+import { InkPass, NOINK } from "./ink";
+import { LensBlur } from "./lensblur";
+import { Pen, bodyFront, Outfit, Expr } from "./toon";
+import { mundo, objetos, ceu, LUZES, Local, Luz } from "./mundo";
+
+export const FPS = 24;
+export type Ator = { id: string; expr: Expr; depois?: Expr; x: number; ate?: number; chora?: boolean };
+export type Cena = { local: Local; luz: Luz; camera: "geral" | "medio" | "close" | "alto"; frames: number; personagens: Ator[]; objetos: string[] };
+export type Historia = { elenco: Record<string, Outfit>; cenas: Cena[] };
+
+const SU = 0.00216; // metros por unidade do desenho (600 x 1000, sola em y = 975)
+const suave = (u: number) => { const x = Math.max(0, Math.min(1, u)); return x * x * x * (x * (6 * x - 15) + 10); };
+const altura = (o: Outfit) => (o.build === "kid" ? 1.05 : 1.45); // centro aproximado da cabeça (m)
+
+type Card = { mesh: THREE.Mesh; g: CanvasRenderingContext2D; t: THREE.CanvasTexture };
+const card = (): Card => {
+  const cv = document.createElement("canvas"); cv.width = 900; cv.height = 1500;
+  const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8;
+  const geo = new THREE.PlaneGeometry(600 * SU, 1000 * SU); geo.translate(0, (975 - 500) * SU, 0);
+  const mesh = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ map: t, alphaTest: 0.5, side: THREE.DoubleSide, toneMapped: false }));
+  mesh.layers.set(NOINK); mesh.frustumCulled = false;
+  return { mesh, g: cv.getContext("2d")!, t };
+};
+const sombra = () => {
+  const m = new THREE.Mesh(new THREE.CircleGeometry(0.34, 24), new THREE.MeshBasicMaterial({ color: "#2a1830", transparent: true, opacity: 0.35, depthWrite: false }));
+  m.rotation.x = -Math.PI / 2; m.layers.set(NOINK);
+  return m;
+};
+
+const desenha = (c: Card, o: Outfit, a: Ator, i: number, u: number, seg: number, tint: string) => {
+  const g = c.g;
+  g.setTransform(1, 0, 0, 1, 0, 0); g.globalCompositeOperation = "source-over"; g.clearRect(0, 0, 900, 1500); g.setTransform(1.5, 0, 0, 1.5, 0, 0);
+  const andando = a.ate !== undefined && a.ate !== a.x && u < 0.6;
+  const expr = a.depois && u > 0.55 ? a.depois : a.expr;
+  const pisca = (seg + i * 0.7) % 2.3 < 0.14;
+  bodyFront(new Pen(g), o, { expr, mode: andando ? "stroll" : "stand", phase: andando ? (seg * 1.1) % 1 : 0, blink: pisca, seed: i * 3 + 1, headTilt: Math.sin(seg * 1.3 + i) * 1.5 });
+  if (a.chora) {
+    const y0 = o.build === "kid" ? 505 : 318;
+    for (const s of [-1, 1]) {
+      const k = (seg * 0.8 + (s > 0 ? 0.5 : 0)) % 1, x = 300 + s * 42, y = y0 + k * 75;
+      g.beginPath(); g.moveTo(x, y - 17); g.quadraticCurveTo(x + 13, y + 6, x, y + 9); g.quadraticCurveTo(x - 13, y + 6, x, y - 17);
+      g.fillStyle = "#8fd3ff"; g.fill(); g.lineWidth = 3; g.strokeStyle = "#241726"; g.stroke();
+    }
+  }
+  // tinge o personagem com a cor da luz da cena
+  g.setTransform(1, 0, 0, 1, 0, 0); g.globalCompositeOperation = "source-atop"; g.fillStyle = tint; g.fillRect(0, 0, 900, 1500);
+  c.t.needsUpdate = true;
+};
+const TINTA: Record<Luz, string> = { dia: "rgba(255,240,220,0)", tarde: "rgba(255,130,60,.16)", noite: "rgba(30,45,120,.30)" };
+
+const Palco: React.FC<{ h: Historia; n: number; f: number }> = ({ h, n, f }) => {
+  const c = h.cenas[n];
+  const { camera, scene, gl } = useThree();
+  const set = useMemo(() => {
+    const root = new THREE.Group();
+    root.add(mundo(c.local, c.luz));
+    const obj = objetos(c.objetos); obj.position.set(c.personagens.length === 1 ? c.personagens[0].x + 0.72 : 0, 0, c.personagens.length ? 0.45 : 0.55); root.add(obj);
+    const cards = c.personagens.map(() => { const k = card(), s = sombra(); root.add(k.mesh, s); return { k, s }; });
+    const L = LUZES[c.luz];
+    const sol = new THREE.DirectionalLight(L.sol, L.solI); sol.position.set(...L.pos); sol.castShadow = true;
+    sol.shadow.mapSize.set(1024, 1024); Object.assign(sol.shadow.camera, { left: -7, right: 7, top: 7, bottom: -7 }); sol.shadow.normalBias = 0.03;
+    root.add(sol, new THREE.HemisphereLight(L.amb, "#8a6a60", L.ambI));
+    if (c.luz === "noite") { const q = new THREE.PointLight("#ffb35c", 9, 9); q.position.set(-0.8, 2.3, -0.6); root.add(q); }
+    return { root, cards, fundo: ceu(c.luz) };
+  }, [n]);
+  const fx = useMemo(() => ({
+    ink: new InkPass(scene, camera as THREE.PerspectiveCamera),
+    lens: new LensBlur({ maxCoC: 24, nearScale: 1.2 }),
+    tone: new ToneMappingEffect({ mode: ToneMappingMode.NEUTRAL }),
+  }), [camera, scene]);
+
+  const u = f / c.frames, seg = f / FPS;
+  scene.background = set.fundo;
+  const xs = c.personagens.map((a) => a.x + ((a.ate ?? a.x) - a.x) * suave(u / 0.6));
+  c.personagens.forEach((a, i) => {
+    const o = h.elenco[a.id], { k, s } = set.cards[i];
+    k.mesh.position.set(xs[i], 0, i * 0.02); s.position.set(xs[i], 0.012, i * 0.02);
+    desenha(k, o, a, i, u, seg, TINTA[c.luz]);
+  });
+
+  // câmera: enquadra, aproxima devagar o tempo todo e desliza no começo da cena
+  const cam = camera as THREE.PerspectiveCamera;
+  const meio = xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : 0;
+  const larg = xs.length ? Math.max(...xs) - Math.min(...xs) : 0;
+  const cab = xs.length ? altura(h.elenco[c.personagens[0].id]) : 1.1;
+  const P = {
+    geral: { d: 9.2, y: 2.0, ly: 1.35, x: meio * 0.4, lente: 0 },
+    medio: { d: Math.max(5.8, (larg + 1.2) / 0.41), y: 1.7, ly: 1.15, x: meio, lente: 9 },
+    close: { d: 3.3, y: cab + 0.1, ly: cab - 0.1, x: xs[0] ?? 0, lente: 13 },
+    alto: { d: 8.0, y: 4.2, ly: 0.9, x: meio * 0.4, lente: 5 },
+  }[c.camera === "close" && xs.length > 1 ? "medio" : c.camera];
+  const lado = n % 2 ? -1 : 1;
+  const d = P.d * (1.07 - 0.07 * suave(u * 2.2)) * (1 - 0.06 * u);
+  cam.fov = 40; cam.updateProjectionMatrix();
+  cam.position.set(P.x + lado * 0.45 * (1 - suave(u * 1.6)), P.y, d);
+  cam.lookAt(P.x, P.ly, 0);
+  set.cards.forEach(({ k }) => { k.mesh.rotation.y = Math.atan2(cam.position.x - k.mesh.position.x, cam.position.z - k.mesh.position.z); });
+  fx.lens.focus = Math.hypot(d, P.y - P.ly);
+  fx.lens.cInf = P.lente;
+  gl.shadowMap.type = THREE.PCFSoftShadowMap;
+
+  return (
+    <>
+      <primitive object={set.root} dispose={null} />
+      <EffectComposer multisampling={0}>
+        <primitive object={fx.ink} dispose={null} />
+        {P.lente ? <primitive object={fx.lens.pre} dispose={null} /> : <></>}
+        {P.lente ? <primitive object={fx.lens.main} dispose={null} /> : <></>}
+        <primitive object={fx.tone} dispose={null} />
+      </EffectComposer>
+    </>
+  );
+};
+
+export const Video: React.FC<Historia> = (h) => {
+  const f = useCurrentFrame();
+  let n = 0, ini = 0;
+  while (n < h.cenas.length - 1 && f >= ini + h.cenas[n].frames) ini += h.cenas[n++].frames;
+  const l = f - ini;
+  const escuro = Math.max(0, 1 - f / 8);
+  return (
+    <AbsoluteFill style={{ background: "#000" }}>
+      <ThreeCanvas width={720} height={1280} shadows gl={{ antialias: false, stencil: false }} camera={{ fov: 40, near: 0.2, far: 200 }}>
+        <Palco key={n} h={h} n={n} f={l} />
+      </ThreeCanvas>
+      {escuro > 0 && <AbsoluteFill style={{ background: "#000", opacity: escuro }} />}
+    </AbsoluteFill>
+  );
+};

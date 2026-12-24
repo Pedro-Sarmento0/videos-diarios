@@ -2,3 +2,7 @@ __pycache__/
 *.mp4
 *.wav
 video.json
+node_modules/
+historico.json
+video*
+__pycache__/

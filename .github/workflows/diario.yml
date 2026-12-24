@@ -7,10 +7,7 @@ on:
   workflow_dispatch:             # botão "Run workflow" para testar na hora
     inputs:
       historia:
-        description: 'Número da história (1 a 30). Vazio = a do dia'
-        required: false
-      estilo:
-        description: '2d ou 3d. Vazio = o do dia'
+        description: 'Número de uma história pronta (1 a 30). Vazio = os agentes criam uma nova'
         required: false
 
 permissions:
@@ -20,7 +17,7 @@ permissions:
 jobs:
   video:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 120
     steps:
       - name: Já foi enviado hoje?
         id: ja
@@ -39,21 +36,34 @@ jobs:
         with:
           python-version: '3.12'
           cache: pip
-      - name: Instalar ffmpeg e fonte
+      - name: Instalar ffmpeg
         if: steps.ja.outputs.pular != '1'
-        run: sudo apt-get update && sudo apt-get install -y ffmpeg fonts-dejavu-core
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      - uses: actions/setup-node@v4
+        if: steps.ja.outputs.pular != '1'
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: motor/package-lock.json
       - name: Instalar dependências
         if: steps.ja.outputs.pular != '1'
-        run: pip install -r requirements.txt
+        run: pip install -r requirements.txt && (cd motor && npm ci)
+      - name: Lembrar histórias anteriores
+        if: steps.ja.outputs.pular != '1'
+        uses: actions/cache@v4
+        with:
+          path: historico.json
+          key: historico-${{ github.run_id }}
+          restore-keys: historico-
       - name: Gerar o vídeo
         if: steps.ja.outputs.pular != '1'
         env:
           HIST: ${{ inputs.historia }}
-          ESTILO: ${{ inputs.estilo }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          CHROME: /usr/bin/google-chrome
         run: |
           ARGS=""
-          if [ -n "$HIST" ]; then ARGS="$ARGS --historia $HIST"; fi
-          if [ -n "$ESTILO" ]; then ARGS="$ARGS --estilo $ESTILO"; fi
+          if [ -n "$HIST" ]; then ARGS="--historia $HIST"; fi
           python gerar.py $ARGS --saida video.mp4
       - name: Guardar uma cópia (3 dias)
         if: steps.ja.outputs.pular != '1'
@@ -63,6 +73,7 @@ jobs:
           path: |
             video.mp4
             video.json
+            video-folha.jpg
           retention-days: 3
       - name: Enviar por e-mail
         if: steps.ja.outputs.pular != '1'

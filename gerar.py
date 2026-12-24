@@ -1,42 +1,58 @@
-"""Gera o vídeo do dia.   python gerar.py [--historia N] [--estilo 2d|3d] [--saida video.mp4]
-Sem argumentos: história e estilo vêm da data (começa em INICIO, alterna 2D e 3D, volta ao 1 depois da 30)."""
-import sys,os,json,argparse,datetime,tempfile
-sys.path[:0]=[os.path.join(os.path.dirname(os.path.abspath(__file__)),p) for p in('core','historias')]
-from historias import HISTORIAS
-import cenas,audio,comum
-INICIO=datetime.date(2026,12,12)
-def hoje_br(): return (datetime.datetime.now(datetime.timezone.utc)-datetime.timedelta(hours=3)).date()
-def escolhe(args):
-    d=(hoje_br()-INICIO).days
-    n=args.historia or (d%len(HISTORIAS))+1
-    estilo=args.estilo or ('2d' if d%2==0 else '3d')
-    return n,estilo
+"""Gera o vídeo do dia.  python gerar.py [--historia N] [--sem-voz] [--saida video.mp4]
+--historia N força uma das 30 histórias prontas (não usa os agentes)."""
+import os,sys,json,argparse,datetime,tempfile,subprocess
+RAIZ=os.path.dirname(os.path.abspath(__file__))
+sys.path[:0]=[RAIZ,os.path.join(RAIZ,'core'),os.path.join(RAIZ,'historias')]
+import audio,agentes,reserva
+FPS=24;MOTOR=os.path.join(RAIZ,'motor');HIST=os.path.join(RAIZ,'historico.json')
+def remotion(cmd,*args):
+    extra=[f"--browser-executable={os.environ['CHROME']}",'--chrome-mode=chrome-for-testing'] if os.environ.get('CHROME') else []
+    subprocess.run(['npx','remotion',cmd,'src/index.tsx','Video',*args,'--gl=swangle','--log=error',*extra],cwd=MOTOR,check=True)
 def main():
-    ap=argparse.ArgumentParser();ap.add_argument('--historia',type=int);ap.add_argument('--estilo',choices=['2d','3d']);ap.add_argument('--saida',default='video.mp4')
-    ap.add_argument('--sem-voz',action='store_true');ap.add_argument('--so-prever',action='store_true')
-    a=ap.parse_args();n,estilo=escolhe(a);H=HISTORIAS[n-1];print(f'História {n}: {H["titulo"]} ({estilo})')
-    sps=[cenas.interpreta(c) for c in H['cenas']]
-    tmp=tempfile.mkdtemp()
-    narr=[(None,0.)]*len(sps) if a.sem_voz else audio.narrar([c[3] for c in H['cenas']],tmp)
-    com_voz=any(x for x,_ in narr)
-    durs=[max(7.0,d+1.3) if x else 8.0 for x,d in narr]+[4.0]
-    inicios=[];s=0.
-    for d in durs[:-1]: inicios.append(s);s+=d
-    total=sum(durs)
-    if estilo=='2d':
-        import render2d;cena=lambda k,p,t:render2d.cena2d(sps[k],k,p,t);fim=render2d.fim2d
+    ap=argparse.ArgumentParser();ap.add_argument('--historia',type=int);ap.add_argument('--sem-voz',action='store_true');ap.add_argument('--saida',default='video.mp4')
+    a=ap.parse_args();saida=os.path.abspath(a.saida)
+    dia=(datetime.datetime.now(datetime.timezone.utc)-datetime.timedelta(hours=3)).date().toordinal()
+    try: historico=json.load(open(HIST))
+    except (OSError,ValueError): historico={}
+    origem='agentes';rel=[]
+    if not a.historia and os.environ.get('GEMINI_API_KEY'):
+        try: titulo,final,elenco,cenas,rel=agentes.criar(historico,dia)
+        except Exception as e: rel=[f'Os agentes falharam: {e}'];origem='reserva'
     else:
-        cena=lambda k,p,t:cenas.cena3d(sps[k],k,p,t);import render2d;fim=render2d.fim2d
-    if a.so_prever:
-        from PIL import Image
-        im=Image.new('RGB',(360*5,640))
-        for k in range(5): im.paste(cena(k,.6,3+k).convert('RGB').resize((360,640)),(360*k,0))
-        im.save(a.saida);return
-    mus=os.path.join(tmp,'m.wav');audio.musica(total,n,mus)
+        origem='reserva'
+        if not a.historia: rel=['Sem GEMINI_API_KEY: os 7 agentes não rodaram.']
+    if origem=='reserva': titulo,final,elenco,cenas=reserva.historia(a.historia or dia%30+1)
+    print(titulo,origem,rel)
+    tmp=tempfile.mkdtemp();textos=[c['texto'] for c in cenas]+[final]
+    narr=[(None,0.)]*len(textos) if a.sem_voz else audio.narrar(textos,tmp)
+    durs=[max(3.5,d+.8) if x else 6.0 for x,d in narr]
+    ultima=dict(cenas[-1],camera='alto',objetos=[])
+    todas=cenas+[ultima]
+    for c,d in zip(todas,durs): c['frames']=int(round(d*FPS))
+    props=os.path.join(tmp,'props.json')
+    json.dump(dict(elenco=elenco,cenas=[{k:v for k,v in c.items() if k!='texto'} for c in todas]),open(props,'w'))
+    mudo=os.path.join(tmp,'mudo.mp4')
+    remotion('render',mudo,f'--props={props}','--concurrency=2','--crf=20')
+    total=sum(c['frames'] for c in todas)/FPS
+    inicios=[sum(c['frames'] for c in todas[:i])/FPS for i in range(len(todas))]
+    mus=os.path.join(tmp,'m.wav');audio.musica(total,dia%2,mus)
     mix=os.path.join(tmp,'mix.m4a');audio.mixar(total,inicios,narr,mus,mix)
-    comum.render(a.saida,cena,fim,H,durs,mix)
-    meta=dict(historia=n,estilo=estilo,titulo=H['titulo'],com_voz=com_voz,duracao=round(total),
-      legenda=f"{H['titulo']} — {H['final']}\n\nHistória fictícia.\n#drama #saudade #historiasdevida #emocao #fy",
-      cenas=[c[3] for c in H['cenas']])
-    json.dump(meta,open(os.path.splitext(a.saida)[0]+'.json','w'),ensure_ascii=False,indent=1);print(meta)
+    subprocess.run(['ffmpeg','-y','-loglevel','error','-i',mudo,'-i',mix,'-map','0:v:0','-map','1:a:0','-vf','scale=1080:1920:flags=lanczos',
+        '-c:v','libx264','-crf','22','-pix_fmt','yuv420p','-c:a','copy','-shortest','-movflags','+faststart',saida],check=True)
+    # folha com um quadro do meio de cada cena, para o verificador final
+    meios=[int((inicios[i]+todas[i]['frames']/FPS*.75)*FPS) for i in range(len(cenas))]
+    folha=os.path.splitext(saida)[0]+'-folha.jpg'
+    sel='+'.join(f'eq(n\\,{m})' for m in meios)
+    subprocess.run(['ffmpeg','-y','-loglevel','error','-i',saida,'-vf',f"select='{sel}',scale=270:480,tile=4x{(len(meios)+3)//4}",'-frames:v','1',folha],check=True)
+    aprovado,motivos=None,[]
+    if origem=='agentes':
+        try: aprovado,motivos=agentes.verificar(folha,titulo,cenas)
+        except Exception as e: aprovado,motivos=False,[f'o verificador não conseguiu conferir: {e}']
+        rel.append('Agente 7 (verificador): '+('APROVADO' if aprovado else 'REPROVADO: '+'; '.join(motivos)))
+    com_voz=any(x for x,_ in narr)
+    meta=dict(titulo=titulo,origem=origem,aprovado=aprovado,com_voz=com_voz,duracao=round(total),relatorio=rel,
+        legenda=f"{titulo} — {final}\n\nHistória fictícia.\n#drama #saudade #historiasdevida #emocao #fy",cenas=[c['texto'] for c in cenas])
+    json.dump(meta,open(os.path.splitext(saida)[0]+'.json','w'),ensure_ascii=False,indent=1);print(meta)
+    historico.setdefault('titulos',[]).append(titulo);historico.setdefault('visuais',[]).extend(f"{p['jacket']}/{p['hair']}" for p in elenco.values())
+    json.dump({k:v[-60:] for k,v in historico.items()},open(HIST,'w'),ensure_ascii=False)
 main()

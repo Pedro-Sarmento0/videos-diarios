@@ -1,0 +1,142 @@
+"""Os 7 agentes, usando o plano gratuito do Gemini (variável GEMINI_API_KEY).
+1 roteirista · 2 personagens · 3 revisor · 4 estilo · 5 supervisor · 6 juiz · 7 verificador final."""
+import os,re,json,time,base64,urllib.request,urllib.error
+API='https://generativelanguage.googleapis.com/v1beta/'
+LOCAIS=('cozinha','sala','quarto','porta','rua','parque'); LUZ=('dia','tarde','noite'); CAM=('geral','medio','close','alto')
+EXPR=('neutral','sad','smile','smile_closed','nervous','relief','shock','pained','stern','laugh','grin')
+OBJ=('xicara','carta','bolo','flores','telefone','foto','caixa','mala')
+_modelo=None;_ultima=0.
+def _http(url,corpo=None):
+    req=urllib.request.Request(url,data=json.dumps(corpo).encode() if corpo else None,
+        headers={'Content-Type':'application/json','x-goog-api-key':os.environ['GEMINI_API_KEY']})
+    with urllib.request.urlopen(req,timeout=180) as r: return json.load(r)
+def modelo():
+    global _modelo
+    if _modelo: return _modelo
+    if os.environ.get('GEMINI_MODEL'): _modelo=os.environ['GEMINI_MODEL'];return _modelo
+    nomes=[m['name'].split('/')[-1] for m in _http(API+'models?pageSize=200')['models'] if 'generateContent' in m.get('supportedGenerationMethods',[])]
+    flash=[n for n in nomes if re.fullmatch(r'gemini-[\d.]+-flash',n)] or [n for n in nomes if 'flash' in n]
+    _modelo=max(flash,key=lambda n:float((re.findall(r'\d+(?:\.\d+)?',n) or ['0'])[0]));print('modelo:',_modelo);return _modelo
+def pergunta(papel,pedido,imagem=None,busca=False):
+    """faz uma pergunta a um agente e devolve o JSON da resposta. Respeita o limite do plano grátis."""
+    global _ultima
+    partes=[{'text':pedido+'\n\nResponda SOMENTE com um objeto JSON válido.'}]
+    if imagem: partes.append({'inline_data':{'mime_type':'image/jpeg','data':base64.b64encode(open(imagem,'rb').read()).decode()}})
+    corpo={'system_instruction':{'parts':[{'text':papel}]},'contents':[{'role':'user','parts':partes}]}
+    if busca: corpo['tools']=[{'google_search':{}}]
+    else: corpo['generationConfig']={'responseMimeType':'application/json'}
+    for tent in range(5):
+        time.sleep(max(0,13-(time.time()-_ultima)));_ultima=time.time()
+        try:
+            r=_http(API+f'models/{modelo()}:generateContent',corpo)
+            txt=''.join(p.get('text','') for p in r['candidates'][0]['content']['parts'])
+            return json.loads(txt[txt.index('{'):txt.rindex('}')+1])
+        except urllib.error.HTTPError as e:
+            print('API',e.code)
+            if busca: corpo.pop('tools',None);corpo['generationConfig']={'responseMimeType':'application/json'};busca=False
+            elif e.code in(429,500,503): time.sleep(40*(tent+1))
+            else: raise
+        except (ValueError,KeyError,IndexError) as e: print('resposta inválida:',e)
+    raise RuntimeError('o agente não respondeu')
+
+BASE='Você trabalha numa equipe que faz um vídeo vertical curto e fictício de drama, saudade e recomeço, em português do Brasil, com personagens de desenho em cenário 3D. '
+PAPEIS={
+ 1:BASE+'Você é o ROTEIRISTA. Escreve ganchos fortes, conflito claro, uma virada e um final que emociona. Narração simples de ouvir.',
+ 2:BASE+'Você é o criador de PERSONAGENS. Cada vídeo tem um elenco novo, visualmente diferente dos anteriores.',
+ 3:BASE+'Você é o REVISOR DE ROTEIRO. Olha só o texto: gancho na primeira frase, clareza, coerência de idades e tempos, português e final.',
+ 4:BASE+'Você é o diretor de ESTILO. Pesquisa o que funciona em vídeos curtos sobre o tema e escolhe local, luz, câmera, expressões e objetos de cada cena.',
+ 5:BASE+'Você é o SUPERVISOR. Confere se o elenco e o estilo combinam com o roteiro e se cada agente fez a própria parte.',
+ 6:BASE+'Você é o JUIZ. Decide se a entrega de algum agente atrapalha e deve ser descartada hoje.',
+ 7:BASE+'Você é o VERIFICADOR FINAL. É exigente. Reprova vídeo com personagem cortado ou escondido, cena que contradiz a narração ou tela vazia.'}
+
+def valida_roteiro(r):
+    assert r['titulo'] and r['final'];c=r['cenas'];assert 7<=len(c)<=11,'precisa de 7 a 11 cenas'
+    n=sum(len(x['texto'].split()) for x in c);assert 100<=n<=210,f'narração com {n} palavras'
+    return r
+def valida_elenco(e):
+    e=e['elenco'];assert 1<=len(e)<=4
+    for p in e.values():
+        for k in('jacket','pants','boots','hair'): assert re.fullmatch(r'#[0-9a-fA-F]{6}',p[k]),k
+        for k in('dress','skin','cap'):
+            if p.get(k): assert re.fullmatch(r'#[0-9a-fA-F]{6}',p[k]),k
+            else: p.pop(k,None)
+        assert p.get('hat') in('hair','cap','bonnet','tophat',None);assert p.get('build','adult') in('adult','stout','kid')
+        if p.get('hat')=='cap': p.setdefault('cap',p['jacket'])
+    return e
+def valida_estilo(s,roteiro,elenco):
+    c=s['cenas'];assert len(c)==len(roteiro['cenas']),'número de cenas diferente'
+    for x in c:
+        assert x['local'] in LOCAIS and x['luz'] in LUZ and x['camera'] in CAM
+        x['objetos']=[o for o in x.get('objetos',[]) if o in OBJ][:3];ps=x.get('personagens',[])[:2]
+        for p in ps:
+            assert p['id'] in elenco,'personagem fora do elenco';assert p['expr'] in EXPR
+            if p.get('depois') not in EXPR: p.pop('depois',None)
+            p['x']=max(-.8,min(.8,float(p['x'])))
+            if p.get('ate') is not None: p['ate']=max(-.8,min(.8,float(p['ate'])))
+            else: p.pop('ate',None)
+        if len(ps)==2 and abs(ps[0]['x']-ps[1]['x'])<.8: ps[0]['x'],ps[1]['x']=-.6,.6;[p.pop('ate',None) for p in ps]
+        x['personagens']=ps
+    return c
+
+def elenco_reserva(roteiro,dia):
+    cores=['#8c3b4a','#2f5f6a','#f08a2c','#7b5ac9','#5d7a3a','#3f6fb5']
+    return {p['id']:dict(jacket=cores[(dia+i*2)%6],pants='#3b3f52',boots='#4a3426',hair=['#3a2418','#b9b4c0','#7a3b20'][(dia+i)%3],hat='hair') for i,p in enumerate(roteiro['personagens'][:4])}
+def estilo_reserva(roteiro,elenco):
+    ids=list(elenco)
+    return [dict(local=c.get('local') if c.get('local') in LOCAIS else 'sala',luz=LUZ[i*3//len(roteiro['cenas'])],camera=['medio','close','geral'][i%3],
+        objetos=[],personagens=[dict(id=ids[i%len(ids)],expr='neutral',x=0)]) for i,c in enumerate(roteiro['cenas'])]
+
+def criar(historico,dia):
+    """devolve (título, final, elenco, cenas com texto, relatório)"""
+    rel=[]
+    pede1=f"""Crie um roteiro NOVO. Títulos já usados (não repetir o tema): {historico.get('titulos',[])[-40:]}.
+Formato: {{"titulo":"","final":"frase final em forma de pergunta","personagens":[{{"id":"mae","descricao":""}}],"cenas":[{{"texto":"narração da cena","local":"um de {LOCAIS}"}}]}}
+8 a 10 cenas, 130 a 170 palavras no total, no máximo 2 personagens por cena. Sem morte violenta, sem automutilação, sem marcas ou pessoas reais."""
+    roteiro=None;erro=''
+    for _ in range(3):
+        try: roteiro=valida_roteiro(pergunta(PAPEIS[1],pede1+erro));break
+        except (AssertionError,KeyError,TypeError) as e: erro=f'\nA tentativa anterior falhou: {e}';rel.append(f'Agente 1 refez: {e}')
+    if not roteiro: raise RuntimeError('o roteirista não entregou um roteiro válido')
+
+    try:
+        rv=pergunta(PAPEIS[3],f"""Revise e devolva o roteiro corrigido no mesmo formato, mais "nota" (0 a 10) e "problemas" (lista).\n{json.dumps(roteiro,ensure_ascii=False)}""")
+        roteiro=valida_roteiro(rv);rel.append(f"Agente 3 (revisor): nota {rv.get('nota','?')}")
+    except Exception as e: rel.append(f'Agente 6 (juiz) retirou o revisor hoje: {e}')
+
+    pede2=f"""Crie o elenco deste roteiro, uma entrada para cada id em "personagens". Não repita estes visuais: {historico.get('visuais',[])[-12:]}.
+Formato: {{"elenco":{{"id":{{"jacket":"#rrggbb","pants":"#rrggbb","boots":"#rrggbb","hair":"#rrggbb","hat":"hair|cap|bonnet|tophat|null","dress":"#rrggbb ou null","skin":"#rrggbb ou null","build":"adult|stout|kid"}}}}}}
+Roteiro: {json.dumps(roteiro,ensure_ascii=False)}"""
+    pede4=lambda el:f"""Escolha o estilo de cada cena, na mesma ordem e quantidade ({len(roteiro['cenas'])}).
+Formato: {{"estilo":"resumo do estilo escolhido","cenas":[{{"local":"{'|'.join(LOCAIS)}","luz":"{'|'.join(LUZ)}","camera":"{'|'.join(CAM)}",
+"objetos":["{'|'.join(OBJ)}"],"personagens":[{{"id":"","expr":"{'|'.join(EXPR)}","depois":null,"x":-0.6,"ate":null,"chora":false}}]}}]}}
+x vai de -0.8 a 0.8; com duas pessoas use -0.6 e 0.6. Elenco: {list(el)}. Roteiro: {json.dumps(roteiro,ensure_ascii=False)}"""
+    def faz2(extra=''): return valida_elenco(pergunta(PAPEIS[2],pede2+extra))
+    def faz4(el,extra=''):
+        s=pergunta(PAPEIS[4],pede4(el)+extra,busca=True);rel.append(f"Agente 4 (estilo): {str(s.get('estilo',''))[:200]}")
+        return valida_estilo(s,roteiro,el)
+    try: elenco=faz2()
+    except Exception as e: elenco=elenco_reserva(roteiro,dia);rel.append(f'Agente 6 retirou o agente 2 hoje ({e}); usei elenco reserva')
+    try: cenas=faz4(elenco)
+    except Exception as e: cenas=estilo_reserva(roteiro,elenco);rel.append(f'Agente 6 retirou o agente 4 hoje ({e}); usei estilo reserva')
+
+    try:
+        sup=pergunta(PAPEIS[5],f"""Confira. Formato: {{"aprovado":true,"problemas":[{{"agente":2,"problema":""}}]}} (agente 2 = elenco, 4 = estilo).
+Roteiro: {json.dumps(roteiro,ensure_ascii=False)}\nElenco: {json.dumps(elenco)}\nCenas: {json.dumps(cenas,ensure_ascii=False)}""")
+        probs={int(p['agente']):str(p['problema']) for p in sup.get('problemas',[]) if str(p.get('agente')) in('2','4')}
+        rel.append('Agente 5 (supervisor): '+('aprovado' if not probs else str(probs)))
+        if not sup.get('aprovado') and probs:
+            if 2 in probs: elenco=faz2('\nCorrija: '+probs[2]);cenas=faz4(elenco,'\nCorrija: '+probs.get(4,''))
+            else: cenas=faz4(elenco,'\nCorrija: '+probs[4])
+            j=pergunta(PAPEIS[6],f"""Depois das correções, o estilo ainda atrapalha o roteiro? Formato: {{"descartar_estilo":false,"motivo":""}}
+Problema apontado: {probs}\nRoteiro: {json.dumps(roteiro,ensure_ascii=False)}\nCenas: {json.dumps(cenas,ensure_ascii=False)}""")
+            rel.append(f"Agente 6 (juiz): {j.get('motivo','')}")
+            if j.get('descartar_estilo') is True: cenas=estilo_reserva(roteiro,elenco);rel.append('Juiz descartou o estilo de hoje')
+    except Exception as e: rel.append(f'Agentes 5/6 não concluíram: {e}')
+    for c,t in zip(cenas,roteiro['cenas']): c['texto']=t['texto']
+    return roteiro['titulo'],roteiro['final'],elenco,cenas,rel
+
+def verificar(folha,titulo,cenas):
+    r=pergunta(PAPEIS[7],f"""A imagem mostra um quadro de cada cena, em ordem (da esquerda para a direita, de cima para baixo). Título: {titulo}.
+Narração por cena: {json.dumps([c['texto'] for c in cenas],ensure_ascii=False)}
+Formato: {{"aprovado":true,"motivos":[""]}}""",imagem=folha)
+    return r.get('aprovado') is True,[str(m) for m in r.get('motivos',[])]
