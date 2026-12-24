@@ -1,7 +1,7 @@
 """Narração (Edge TTS, gratuito), música de fundo gerada e mixagem final."""
 import asyncio,os,subprocess,wave,json
 import numpy as np
-VOZ=('pt-BR-FranciscaNeural','-8%','-2Hz')   # narradora calma
+VOZ=('pt-BR-ThalitaMultilingualNeural','+0%','+0Hz')   # voz escolhida em 24/12/2026
 def _dur(arq):
     o=subprocess.run(['ffprobe','-v','error','-show_entries','format=duration','-of','csv=p=0',arq],capture_output=True,text=True)
     return float(o.stdout.strip())
