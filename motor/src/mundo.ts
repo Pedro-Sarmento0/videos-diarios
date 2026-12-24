@@ -124,7 +124,7 @@ export const mundo = (local: Local, l: Luz): THREE.Group => {
 export const objetos = (lista: string[]): THREE.Group => {
   const g = new THREE.Group();
   if (!lista.length) return g;
-  const mesa = lista.some((o) => o !== "mala");
+  const mesa = lista.some((o) => o !== "mala" && o !== "bicicleta");
   if (mesa) {
     cyl(g, 0.46, 0.46, 0.06, "#a8724a", 0, 0.72, 0); cyl(g, 0.06, 0.1, 0.7, "#7a4f33", 0, 0.35, 0);
   }
@@ -137,6 +137,13 @@ export const objetos = (lista: string[]): THREE.Group => {
     else if (o === "telefone") { box(g, 0.14, 0.025, 0.26, "#221f2e", x, y + 0.013, 0.12); box(g, 0.11, 0.01, 0.2, "#7fd0ff", x, y + 0.03, 0.12); }
     else if (o === "foto") { box(g, 0.22, 0.28, 0.04, "#6b4630", x, y + 0.14, 0); box(g, 0.16, 0.21, 0.02, "#ffd9b0", x, y + 0.14, 0.03); }
     else if (o === "caixa") { box(g, 0.3, 0.18, 0.24, "#c99067", x, y + 0.09, 0); box(g, 0.32, 0.05, 0.26, "#a8724a", x, y + 0.2, 0); }
+    else if (o === "bicicleta") {
+      const bx = mesa ? -0.8 : 0;
+      for (const s of [-1, 1]) { add(g, new THREE.TorusGeometry(0.24, 0.035, 8, 24), "#2f3340", bx + s * 0.32, 0.27, 0.1); }
+      for (const [dx, dy, len, ang] of [[-0.16, 0.38, 0.4, 0.95], [0.04, 0.38, 0.38, -0.9], [-0.02, 0.5, 0.44, Math.PI / 2], [0.27, 0.48, 0.46, 0.25]] as const)
+        box(g, 0.045, len, 0.045, "#c0353a", bx + dx, dy, 0.1).rotation.z = ang;
+      box(g, 0.045, 0.16, 0.045, "#c0353a", bx - 0.2, 0.53, 0.1); box(g, 0.18, 0.05, 0.08, "#221f2e", bx - 0.2, 0.6, 0.1); box(g, 0.16, 0.04, 0.06, "#221f2e", bx + 0.2, 0.72, 0.1);
+    }
     else if (o === "mala") { const mx = mesa ? 0.75 : 0; box(g, 0.62, 0.46, 0.2, "#8c3b4a", mx, 0.25, 0.1); box(g, 0.24, 0.1, 0.05, "#3b2a20", mx, 0.53, 0.1); }
   });
   return g;

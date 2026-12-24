@@ -4,7 +4,7 @@ import os,re,json,time,base64,urllib.request,urllib.error
 API='https://generativelanguage.googleapis.com/v1beta/'
 LOCAIS=('cozinha','sala','quarto','porta','rua','parque'); LUZ=('dia','tarde','noite'); CAM=('geral','medio','close','alto')
 EXPR=('neutral','sad','smile','smile_closed','nervous','relief','shock','pained','stern','laugh','grin')
-OBJ=('xicara','carta','bolo','flores','telefone','foto','caixa','mala')
+OBJ=('xicara','carta','bolo','flores','telefone','foto','caixa','mala','bicicleta')
 _modelo=None;_ultima=0.;_nomes=[]
 def _http(url,corpo=None):
     req=urllib.request.Request(url,data=json.dumps(corpo).encode() if corpo else None,
@@ -65,14 +65,18 @@ def valida_roteiro(r):
     n=sum(len(x['texto'].split()) for x in c);assert 100<=n<=210,f'narração com {n} palavras'
     return r
 def valida_elenco(e):
+    """completa o que o agente deixou vazio, em vez de jogar o elenco todo fora"""
     e=e['elenco'];assert 1<=len(e)<=4
+    cor=lambda v:isinstance(v,str) and re.fullmatch(r'#[0-9a-fA-F]{6}',v)
     for p in e.values():
-        for k in('jacket','pants','boots','hair'): assert re.fullmatch(r'#[0-9a-fA-F]{6}',p[k]),k
+        if not cor(p.get('hair')): p['hair']='#3a2418';p['hat']=None if p.get('hair') is None else p.get('hat','hair')
+        for k,padrao in(('jacket','#3f6fb5'),('pants','#3b3f52'),('boots','#4a3426')):
+            if not cor(p.get(k)): p[k]=padrao
         for k in('dress','skin','cap'):
-            if p.get(k): assert re.fullmatch(r'#[0-9a-fA-F]{6}',p[k]),k
-            else: p.pop(k,None)
-        assert p.get('hat') in('hair','cap','bonnet','tophat',None);assert p.get('build','adult') in('adult','stout','kid')
-        if p.get('hat')=='cap': p.setdefault('cap',p['jacket'])
+            if not cor(p.get(k)): p.pop(k,None)
+        if p.get('hat') not in('hair','cap','bonnet','tophat'): p['hat']=None
+        if p.get('build') not in('adult','stout','kid'): p['build']='adult'
+        if p['hat']=='cap': p.setdefault('cap',p['jacket'])
     return e
 def valida_estilo(s,roteiro,elenco):
     c=s['cenas'];assert len(c)==len(roteiro['cenas']),'número de cenas diferente'
@@ -90,8 +94,13 @@ def valida_estilo(s,roteiro,elenco):
     return c
 
 def elenco_reserva(roteiro,dia):
-    cores=['#8c3b4a','#2f5f6a','#f08a2c','#7b5ac9','#5d7a3a','#3f6fb5']
-    return {p['id']:dict(jacket=cores[(dia+i*2)%6],pants='#3b3f52',boots='#4a3426',hair=['#3a2418','#b9b4c0','#7a3b20'][(dia+i)%3],hat='hair') for i,p in enumerate(roteiro['personagens'][:4])}
+    cores=['#8c3b4a','#2f5f6a','#f08a2c','#7b5ac9','#5d7a3a','#3f6fb5'];e={}
+    for i,p in enumerate(roteiro['personagens'][:4]):
+        d=(p.get('id','')+' '+p.get('descricao','')).lower()
+        crianca=bool(re.search(r'crian|menin|net[oa]\b|garot|beb[eê]|\b([1-9]|1[0-2]) anos',d))
+        idoso=not crianca and bool(re.search(r'idos|av[óô]|grisalh|velh|senhor',d))
+        e[p['id']]=dict(jacket=cores[(dia+i*2)%6],pants='#3b3f52',boots='#4a3426',hair='#b9b4c0' if idoso else ['#3a2418','#7a3b20'][(dia+i)%2],hat='hair',build='kid' if crianca else 'adult')
+    return e
 def estilo_reserva(roteiro,elenco):
     ids=list(elenco)
     return [dict(local=c.get('local') if c.get('local') in LOCAIS else 'sala',luz=LUZ[i*3//len(roteiro['cenas'])],camera=['medio','close','geral'][i%3],
@@ -102,7 +111,8 @@ def criar(historico,dia):
     rel=[]
     pede1=f"""Crie um roteiro NOVO. Títulos já usados (não repetir o tema): {historico.get('titulos',[])[-40:]}.
 Formato: {{"titulo":"","final":"frase final em forma de pergunta","personagens":[{{"id":"mae","descricao":""}}],"cenas":[{{"texto":"narração da cena","local":"um de {LOCAIS}"}}]}}
-8 a 10 cenas, 130 a 170 palavras no total, no máximo 2 personagens por cena. Sem morte violenta, sem automutilação, sem marcas ou pessoas reais."""
+8 a 10 cenas, 130 a 170 palavras no total, no máximo 2 personagens por cena. O cenário é simples: os únicos objetos que existem são {OBJ}; a narração não pode depender de outro objeto, de animal, de veículo nem de ação que um boneco em pé ou andando não consiga mostrar.
+Em "descricao" diga idade aproximada, cabelo e roupa de cada personagem. Sem morte violenta, sem automutilação, sem marcas ou pessoas reais."""
     roteiro=None;erro=''
     for _ in range(3):
         try: roteiro=valida_roteiro(pergunta(PAPEIS[1],pede1+erro));break
@@ -114,7 +124,7 @@ Formato: {{"titulo":"","final":"frase final em forma de pergunta","personagens":
         roteiro=valida_roteiro(rv);rel.append(f"Agente 3 (revisor): nota {rv.get('nota','?')}")
     except Exception as e: rel.append(f'Agente 6 (juiz) retirou o revisor hoje: {e}')
 
-    pede2=f"""Crie o elenco deste roteiro, uma entrada para cada id em "personagens". Não repita estes visuais: {historico.get('visuais',[])[-12:]}.
+    pede2=f"""Crie o elenco deste roteiro, uma entrada para cada id em "personagens", seguindo a "descricao" (idade, cabelo, roupa; criança usa build "kid"; todas as cores preenchidas). Não repita estes visuais: {historico.get('visuais',[])[-12:]}.
 Formato: {{"elenco":{{"id":{{"jacket":"#rrggbb","pants":"#rrggbb","boots":"#rrggbb","hair":"#rrggbb","hat":"hair|cap|bonnet|tophat|null","dress":"#rrggbb ou null","skin":"#rrggbb ou null","build":"adult|stout|kid"}}}}}}
 Roteiro: {json.dumps(roteiro,ensure_ascii=False)}"""
     pede4=lambda el:f"""Escolha o estilo de cada cena, na mesma ordem e quantidade ({len(roteiro['cenas'])}).
