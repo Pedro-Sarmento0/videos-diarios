@@ -152,7 +152,7 @@ Roteiro: {json.dumps(roteiro,ensure_ascii=False)}\nElenco: {json.dumps(elenco)}\
 Problema apontado: {probs}\nRoteiro: {json.dumps(roteiro,ensure_ascii=False)}\nCenas: {json.dumps(cenas,ensure_ascii=False)}""")
             rel.append(f"Agente 6 (juiz): {j.get('motivo','')}")
             if j.get('descartar_estilo') is True: cenas=estilo_reserva(roteiro,elenco);rel.append('Juiz descartou o estilo de hoje')
-    except Exception as e: rel.append(f'Agentes 5/6 não concluíram: {e}')
+    except Exception as e: rel.append(f'Agentes 5/6 não concluíram (mantive o estilo anterior): {e!r}')
     for c,t in zip(cenas,roteiro['cenas']): c['texto']=t['texto']
     return roteiro['titulo'],roteiro['final'],elenco,cenas,rel
 
