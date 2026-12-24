@@ -64,7 +64,7 @@ jobs:
         run: |
           ARGS=""
           if [ -n "$HIST" ]; then ARGS="--historia $HIST"; fi
-          python gerar.py $ARGS --saida video.mp4
+          python -u gerar.py $ARGS --saida video.mp4
       - name: Guardar uma cópia (3 dias)
         if: steps.ja.outputs.pular != '1'
         uses: actions/upload-artifact@v4

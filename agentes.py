@@ -5,7 +5,7 @@ API='https://generativelanguage.googleapis.com/v1beta/'
 LOCAIS=('cozinha','sala','quarto','porta','rua','parque'); LUZ=('dia','tarde','noite'); CAM=('geral','medio','close','alto')
 EXPR=('neutral','sad','smile','smile_closed','nervous','relief','shock','pained','stern','laugh','grin')
 OBJ=('xicara','carta','bolo','flores','telefone','foto','caixa','mala')
-_modelo=None;_ultima=0.
+_modelo=None;_ultima=0.;_nomes=[]
 def _http(url,corpo=None):
     req=urllib.request.Request(url,data=json.dumps(corpo).encode() if corpo else None,
         headers={'Content-Type':'application/json','x-goog-api-key':os.environ['GEMINI_API_KEY']})
@@ -14,9 +14,15 @@ def modelo():
     global _modelo
     if _modelo: return _modelo
     if os.environ.get('GEMINI_MODEL'): _modelo=os.environ['GEMINI_MODEL'];return _modelo
-    nomes=[m['name'].split('/')[-1] for m in _http(API+'models?pageSize=200')['models'] if 'generateContent' in m.get('supportedGenerationMethods',[])]
+    nomes=_nomes[:]=[m['name'].split('/')[-1] for m in _http(API+'models?pageSize=200')['models'] if 'generateContent' in m.get('supportedGenerationMethods',[])]
     flash=[n for n in nomes if re.fullmatch(r'gemini-[\d.]+-flash',n)] or [n for n in nomes if 'flash' in n]
     _modelo=max(flash,key=lambda n:float((re.findall(r'\d+(?:\.\d+)?',n) or ['0'])[0]));print('modelo:',_modelo);return _modelo
+def troca_modelo():
+    """se o modelo principal estiver lento ou sobrecarregado, passa para um 'flash-lite'"""
+    global _modelo
+    lite=[n for n in _nomes if re.fullmatch(r'gemini-[\d.]+-flash-lite',n)]
+    if lite:
+        _modelo=max(lite,key=lambda n:float(re.findall(r'\d+(?:\.\d+)?',n)[0]));print('trocando para o modelo',_modelo,flush=True)
 def pergunta(papel,pedido,imagem=None,busca=False):
     """faz uma pergunta a um agente e devolve o JSON da resposta. Respeita o limite do plano grátis."""
     global _ultima
@@ -25,7 +31,7 @@ def pergunta(papel,pedido,imagem=None,busca=False):
     corpo={'system_instruction':{'parts':[{'text':papel}]},'contents':[{'role':'user','parts':partes}]}
     if busca: corpo['tools']=[{'google_search':{}}]
     else: corpo['generationConfig']={'responseMimeType':'application/json'}
-    for tent in range(5):
+    for tent in range(6):
         time.sleep(max(0,13-(time.time()-_ultima)));_ultima=time.time()
         try:
             r=_http(API+f'models/{modelo()}:generateContent',corpo)
@@ -34,8 +40,13 @@ def pergunta(papel,pedido,imagem=None,busca=False):
         except urllib.error.HTTPError as e:
             print('API',e.code)
             if busca: corpo.pop('tools',None);corpo['generationConfig']={'responseMimeType':'application/json'};busca=False
-            elif e.code in(429,500,503): time.sleep(40*(tent+1))
+            elif e.code in(429,500,503):
+                if tent>=1: troca_modelo()
+                time.sleep(30*(tent+1))
             else: raise
+        except (TimeoutError,ConnectionError,urllib.error.URLError) as e:
+            print('sem resposta:',e,flush=True);troca_modelo()
+            if busca: corpo.pop('tools',None);corpo['generationConfig']={'responseMimeType':'application/json'};busca=False
         except (ValueError,KeyError,IndexError) as e: print('resposta inválida:',e)
     raise RuntimeError('o agente não respondeu')
 
