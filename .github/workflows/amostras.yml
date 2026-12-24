@@ -1,0 +1,19 @@
+name: Amostras de voz
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  vozes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install edge-tts
+      - env:
+          GMAIL_USER: ${{ secrets.GMAIL_USER }}
+          GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
+          DESTINO: ${{ secrets.DESTINO }}
+        run: python amostras.py
