@@ -91,12 +91,16 @@ def valida_estilo(s,roteiro,elenco):
     c=s['cenas'];assert len(c)==len(roteiro['cenas']),'número de cenas diferente'
     anterior=None
     for x,cena in zip(c,roteiro['cenas']):
-        assert x['local'] in LOCAIS and x['luz'] in LUZ and x['camera'] in CAM
+        # campo esquecido ou inventado ganha um padrão, em vez de derrubar o estilo inteiro
+        if x.get('local') not in LOCAIS: x['local']=cena.get('local') if cena.get('local') in LOCAIS else 'sala'
+        if x.get('luz') not in LUZ: x['luz']='tarde'
+        if x.get('camera') not in CAM: x['camera']='medio'
         x['objetos']=[o for o in x.get('objetos',[]) if o in OBJ][:3];ps=x.get('personagens',[])[:2]
+        ps=[p for p in ps if isinstance(p,dict) and p.get('id') in elenco]
         for p in ps:
-            assert p['id'] in elenco,'personagem fora do elenco';assert p['expr'] in EXPR
+            if p.get('expr') not in EXPR: p['expr']='neutral'
             if p.get('depois') not in EXPR: p.pop('depois',None)
-            p['x']=max(-.8,min(.8,float(p['x'])))
+            p['x']=max(-.8,min(.8,float(p.get('x') or 0)))
             if p.get('ate') is not None: p['ate']=max(-.8,min(.8,float(p['ate'])))
             else: p.pop('ate',None)
         if len(ps)==2 and abs(ps[0]['x']-ps[1]['x'])<.8: ps[0]['x'],ps[1]['x']=-.6,.6;[p.pop('ate',None) for p in ps]
