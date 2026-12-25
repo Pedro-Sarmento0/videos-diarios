@@ -58,7 +58,9 @@ PAPEIS={
  4:BASE+'Você é o diretor de ESTILO. Pesquisa o que funciona em vídeos curtos sobre o tema e escolhe local, luz, câmera, expressões e objetos de cada cena.',
  5:BASE+'Você é o SUPERVISOR. Confere se o elenco e o estilo combinam com o roteiro e se cada agente fez a própria parte.',
  6:BASE+'Você é o JUIZ. Decide se a entrega de algum agente atrapalha e deve ser descartada hoje.',
- 7:BASE+'Você é o VERIFICADOR FINAL. É exigente. Reprova vídeo com personagem cortado ou escondido, cena que contradiz a narração ou tela vazia.'}
+ 7:BASE+'Você é o VERIFICADOR FINAL. Procura só defeitos graves de imagem, que fariam o público achar que o vídeo está quebrado.'}
+MOTOR_LIMITES='Os bonecos só ficam em pé ou andam, mudam a expressão e podem chorar. Eles NÃO tocam, abraçam, seguram, pegam, abrem, sentam nem interagem com objetos; os objetos aparecem numa mesinha. A narração pode contar o que os bonecos não mostram. '
+GRAVES=('cortado','sem_personagem','tela_vazia','personagem_errado','lugar_errado')
 
 def valida_roteiro(r):
     assert r['titulo'] and r['final'];c=r['cenas'];assert 7<=len(c)<=11,'precisa de 7 a 11 cenas'
@@ -78,9 +80,17 @@ def valida_elenco(e):
         if p.get('build') not in('adult','stout','kid'): p['build']='adult'
         if p['hat']=='cap': p.setdefault('cap',p['jacket'])
     return e
+def quem_aparece(texto,roteiro,elenco,anterior):
+    """nenhuma cena pode ficar vazia: usa quem a narração cita, senão quem estava na cena anterior"""
+    t=texto.lower()
+    for p in roteiro.get('personagens',[]):
+        i=str(p.get('id',''))
+        if i in elenco and re.search(r'\b'+re.escape(i.lower())+r'\b',t): return i
+    return anterior or next(iter(elenco))
 def valida_estilo(s,roteiro,elenco):
     c=s['cenas'];assert len(c)==len(roteiro['cenas']),'número de cenas diferente'
-    for x in c:
+    anterior=None
+    for x,cena in zip(c,roteiro['cenas']):
         assert x['local'] in LOCAIS and x['luz'] in LUZ and x['camera'] in CAM
         x['objetos']=[o for o in x.get('objetos',[]) if o in OBJ][:3];ps=x.get('personagens',[])[:2]
         for p in ps:
@@ -90,7 +100,8 @@ def valida_estilo(s,roteiro,elenco):
             if p.get('ate') is not None: p['ate']=max(-.8,min(.8,float(p['ate'])))
             else: p.pop('ate',None)
         if len(ps)==2 and abs(ps[0]['x']-ps[1]['x'])<.8: ps[0]['x'],ps[1]['x']=-.6,.6;[p.pop('ate',None) for p in ps]
-        x['personagens']=ps
+        if not ps: ps=[dict(id=quem_aparece(cena['texto'],roteiro,elenco,anterior),expr='neutral',x=0.0)]
+        anterior=ps[0]['id'];x['personagens']=ps
     return c
 
 def elenco_reserva(roteiro,dia):
@@ -112,6 +123,7 @@ def criar(historico,dia):
     pede1=f"""Crie um roteiro NOVO. Títulos já usados (não repetir o tema): {historico.get('titulos',[])[-40:]}.
 Formato: {{"titulo":"","final":"frase final em forma de pergunta","personagens":[{{"id":"mae","descricao":""}}],"cenas":[{{"texto":"narração da cena","local":"um de {LOCAIS}"}}]}}
 8 a 10 cenas, 130 a 170 palavras no total, no máximo 2 personagens por cena. O cenário é simples: os únicos objetos que existem são {OBJ}; a narração não pode depender de outro objeto, de animal, de veículo nem de ação que um boneco em pé ou andando não consiga mostrar.
+{MOTOR_LIMITES}Escreva a narração de um jeito que não peça para ver essas ações (nada de "toca o ombro", "segura a mão", "abre a caixa"): prefira sentimentos, lembranças, falas e chegadas ou saídas andando.
 Em "descricao" diga idade aproximada, cabelo e roupa de cada personagem. Sem morte violenta, sem automutilação, sem marcas ou pessoas reais."""
     roteiro=None;erro=''
     for _ in range(3):
@@ -121,7 +133,9 @@ Em "descricao" diga idade aproximada, cabelo e roupa de cada personagem. Sem mor
 
     try:
         rv=pergunta(PAPEIS[3],f"""Revise e devolva o roteiro corrigido no mesmo formato, mais "nota" (0 a 10) e "problemas" (lista).\n{json.dumps(roteiro,ensure_ascii=False)}""")
-        roteiro=valida_roteiro(rv);rel.append(f"Agente 3 (revisor): nota {rv.get('nota','?')}")
+        rv=rv.get('roteiro') if isinstance(rv.get('roteiro'),dict) else rv
+        # o revisor às vezes devolve só o que mudou: o resto continua o do roteirista
+        roteiro=valida_roteiro({**roteiro,**{k:rv[k] for k in('titulo','final','personagens','cenas') if rv.get(k)}});rel.append(f"Agente 3 (revisor): nota {rv.get('nota','?')}")
     except Exception as e: rel.append(f'Agente 6 (juiz) retirou o revisor hoje: {e}')
 
     pede2=f"""Crie o elenco deste roteiro, uma entrada para cada id em "personagens", seguindo a "descricao" (idade, cabelo, roupa; criança usa build "kid"; todas as cores preenchidas). Não repita estes visuais: {historico.get('visuais',[])[-12:]}.
@@ -156,8 +170,20 @@ Problema apontado: {probs}\nRoteiro: {json.dumps(roteiro,ensure_ascii=False)}\nC
     for c,t in zip(cenas,roteiro['cenas']): c['texto']=t['texto']
     return roteiro['titulo'],roteiro['final'],elenco,cenas,rel
 
+def julgar(r):
+    """reprova só por defeito grave; o resto vira observação no relatório"""
+    graves=[];obs=[str(o) for o in r.get('observacoes',[]) if o]
+    for g in r.get('graves',[]):
+        if not isinstance(g,dict) or not g.get('motivo'): continue
+        frase=f"cena {g.get('cena','?')}: {g['motivo']}"
+        (graves if g.get('tipo') in GRAVES else obs).append(frase)
+    return not graves,graves,obs
 def verificar(folha,titulo,cenas):
     r=pergunta(PAPEIS[7],f"""A imagem mostra um quadro de cada cena, em ordem (da esquerda para a direita, de cima para baixo). Título: {titulo}.
 Narração por cena: {json.dumps([c['texto'] for c in cenas],ensure_ascii=False)}
-Formato: {{"aprovado":true,"motivos":[""]}}""",imagem=folha)
-    return r.get('aprovado') is True,[str(m) for m in r.get('motivos',[])]
+{MOTOR_LIMITES}Isso é o estilo do vídeo e NÃO é defeito.
+Em "graves" coloque só: "cortado" (rosto cortado pela borda ou escondido), "sem_personagem" (nenhum boneco na cena), "tela_vazia", "personagem_errado" (idade ou gênero claramente trocado, ex.: criança de cabelo grisalho) ou "lugar_errado" (ex.: narração diz parque e a imagem é a cozinha).
+Gesto que não aparece, objeto fora da mão, lágrima a mais ou detalhe de atuação vão em "observacoes". Se não houver defeito grave, devolva "graves": [].
+Formato: {{"graves":[{{"cena":1,"tipo":"{'|'.join(GRAVES)}","motivo":""}}],"observacoes":[""]}}""",imagem=folha)
+    assert 'graves' in r,'resposta sem a lista de defeitos'
+    return julgar(r)

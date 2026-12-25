@@ -44,11 +44,12 @@ def main():
     folha=os.path.splitext(saida)[0]+'-folha.jpg'
     sel='+'.join(f'eq(n\\,{m})' for m in meios)
     subprocess.run(['ffmpeg','-y','-loglevel','error','-i',saida,'-vf',f"select='{sel}',scale=270:480,tile=4x{(len(meios)+3)//4}",'-frames:v','1',folha],check=True)
-    aprovado,motivos=None,[]
+    aprovado,motivos,obs=None,[],[]
     if origem=='agentes':
-        try: aprovado,motivos=agentes.verificar(folha,titulo,cenas)
+        try: aprovado,motivos,obs=agentes.verificar(folha,titulo,cenas)
         except Exception as e: aprovado,motivos=False,[f'o verificador não conseguiu conferir: {e}']
         rel.append('Agente 7 (verificador): '+('APROVADO' if aprovado else 'REPROVADO: '+'; '.join(motivos)))
+        if obs: rel.append('Observações (não reprovam): '+'; '.join(obs))
     com_voz=any(x for x,_ in narr)
     meta=dict(titulo=titulo,origem=origem,aprovado=aprovado,com_voz=com_voz,duracao=round(total),relatorio=rel,
         legenda=f"{titulo} — {final}\n\nHistória fictícia.\n#drama #saudade #historiasdevida #emocao #fy",cenas=[c['texto'] for c in cenas])
