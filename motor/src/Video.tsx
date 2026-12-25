@@ -8,12 +8,12 @@ import { EffectComposer } from "@react-three/postprocessing";
 import { ToneMappingEffect, ToneMappingMode } from "postprocessing";
 import { InkPass, NOINK } from "./ink";
 import { LensBlur } from "./lensblur";
-import { Pen, bodyFront, Outfit, Expr } from "./toon";
+import { Pen, bodyFront, marcos, Gesto, Outfit, Expr } from "./toon";
 import { mundo, objetos, ceu, LUZES, Local, Luz } from "./mundo";
 
 export const FPS = 24;
 export type Ator = { id: string; expr: Expr; depois?: Expr; x: number; ate?: number; chora?: boolean };
-export type Cena = { local: Local; luz: Luz; camera: "geral" | "medio" | "close" | "alto"; frames: number; personagens: Ator[]; objetos: string[] };
+export type Cena = { local: Local; luz: Luz; camera: "geral" | "medio" | "close" | "alto"; frames: number; personagens: Ator[]; objetos: string[]; gesto?: { tipo: "ombro" | "maos" | "abraco" | "segurar"; quem: number; objeto?: string } };
 export type Historia = { elenco: Record<string, Outfit>; cenas: Cena[] };
 
 const SU = 0.00216; // metros por unidade do desenho (600 x 1000, sola em y = 975)
@@ -35,13 +35,13 @@ const sombra = () => {
   return m;
 };
 
-const desenha = (c: Card, o: Outfit, a: Ator, i: number, u: number, seg: number, tint: string) => {
+const desenha = (c: Card, o: Outfit, a: Ator, i: number, u: number, seg: number, tint: string, gesto?: Gesto) => {
   const g = c.g;
   g.setTransform(1, 0, 0, 1, 0, 0); g.globalCompositeOperation = "source-over"; g.clearRect(0, 0, 900, 1500); g.setTransform(1.5, 0, 0, 1.5, 0, 0);
   const andando = a.ate !== undefined && a.ate !== a.x && u < 0.6;
   const expr = a.depois && u > 0.55 ? a.depois : a.expr;
   const pisca = (seg + i * 0.7) % 2.3 < 0.14;
-  bodyFront(new Pen(g), o, { expr, mode: andando ? "stroll" : "stand", phase: andando ? (seg * 1.1) % 1 : 0, blink: pisca, seed: i * 3 + 1, headTilt: Math.sin(seg * 1.3 + i) * 1.5 });
+  bodyFront(new Pen(g), o, { expr, mode: andando ? "stroll" : "stand", phase: andando ? (seg * 1.1) % 1 : 0, blink: pisca, seed: i * 3 + 1, headTilt: Math.sin(seg * 1.3 + i) * 1.5, gesto });
   if (a.chora) {
     const y0 = o.build === "kid" ? 505 : 318;
     for (const s of [-1, 1]) {
@@ -83,7 +83,24 @@ const Palco: React.FC<{ h: Historia; n: number; f: number }> = ({ h, n, f }) => 
   c.personagens.forEach((a, i) => {
     const o = h.elenco[a.id], { k, s } = set.cards[i];
     k.mesh.position.set(xs[i], 0, i * 0.02); s.position.set(xs[i], 0.012, i * 0.02);
-    desenha(k, o, a, i, u, seg, TINTA[c.luz]);
+    // gesto: começa depois que os bonecos chegam e vai subindo o braço
+    let g: Gesto | undefined;
+    const G = c.gesto;
+    if (G) {
+      const t = suave((u - 0.3) / 0.3), eu = marcos(o), j = c.personagens.length > 1 ? 1 - i : -1;
+      if (G.tipo === "segurar") {
+        if (i === G.quem) g = { maos: [[268, eu.peito + 20], [332, eu.peito + 20]], t, objeto: G.objeto };
+      } else if (j >= 0 && (i === G.quem || G.tipo !== "ombro")) {
+        const ele = marcos(h.elenco[c.personagens[j].id]), dx = (xs[j] - xs[i]) / SU, lado = dx > 0 ? 1 : -1;
+        const alvo: [number, number] = G.tipo === "ombro" ? [300 + dx - lado * ele.meia * 0.75, ele.ombro]
+          : G.tipo === "maos" ? [300 + dx / 2, (eu.quadril + ele.quadril) / 2]
+          : [300 + dx + lado * ele.meia * 0.7, ele.peito + (i ? 30 : -10)];
+        g = { maos: lado > 0 ? [null, alvo] : [alvo, null], t };
+      }
+      // quem toca fica na frente, senão o braço some atrás do outro
+      if (i === G.quem) { k.mesh.position.z = 0.06; s.position.z = 0.06; }
+    }
+    desenha(k, o, a, i, u, seg, TINTA[c.luz], g);
   });
 
   // câmera: enquadra, aproxima devagar o tempo todo e desliza no começo da cena

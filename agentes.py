@@ -59,7 +59,24 @@ PAPEIS={
  5:BASE+'Você é o SUPERVISOR. Confere se o elenco e o estilo combinam com o roteiro e se cada agente fez a própria parte.',
  6:BASE+'Você é o JUIZ. Decide se a entrega de algum agente atrapalha e deve ser descartada hoje.',
  7:BASE+'Você é o VERIFICADOR FINAL. Procura só defeitos graves de imagem, que fariam o público achar que o vídeo está quebrado.'}
-MOTOR_LIMITES='Os bonecos só ficam em pé ou andam, mudam a expressão e podem chorar. Eles NÃO tocam, abraçam, seguram, pegam, abrem, sentam nem interagem com objetos; os objetos aparecem numa mesinha. A narração pode contar o que os bonecos não mostram. '
+MOTOR_LIMITES='Os bonecos ficam em pé ou andam, mudam a expressão, choram e fazem só estes gestos: mão no ombro, dar as mãos, abraçar e segurar um objeto (xícara, carta, foto, caixa, telefone ou flores). Eles NÃO abrem, sentam, beijam, correm nem fazem outras ações; os demais objetos aparecem numa mesinha. '
+GESTOS=('ombro','maos','abraco','segurar');NA_MAO=('xicara','carta','foto','caixa','telefone','flores')
+DISTANCIA=dict(ombro=.3,maos=.3,abraco=.17)
+PISTAS=(('abraco',r'abra[cç]'),('ombro',r'\bombro'),('maos',r'm[ãa]os dadas|(segura|pega|aperta)\w* (a|na|em sua|sua) m[ãa]o'),('segurar',r'\b(segura|pega|entrega|leva|ergue)'))
+ITENS=dict(xicara=r'x[ií]cara|caf[eé]',carta=r'carta|bilhete',foto=r'foto|retrato',caixa=r'caixa',telefone=r'telefone|celular',flores=r'flor')
+def gesto_da_cena(texto,pedido,ids):
+    """a narração manda: se ela fala em ombro, abraço, mãos ou segurar algo, o gesto entra mesmo que o agente esqueça.
+    ids = quem está na cena. Devolve None se não houver gesto possível."""
+    t=texto.lower();g=pedido if isinstance(pedido,dict) else {}
+    tipo=next((n for n,r in PISTAS if re.search(r,t)),None)
+    item=next((n for n,r in ITENS.items() if re.search(r,t)),None)
+    if tipo=='segurar' and not item: tipo=None
+    tipo=tipo or g.get('tipo');item=item or g.get('objeto')
+    if tipo not in GESTOS or (tipo!='segurar' and len(ids)<2) or (tipo=='segurar' and item not in NA_MAO): return None
+    # quem faz o gesto: o primeiro personagem citado na narração
+    citados=sorted((m.start(),i) for i,n in enumerate(ids) if (m:=re.search(r'\b'+re.escape(str(n).lower())+r'\b',t)))
+    quem=citados[0][1] if citados else (g.get('quem') if g.get('quem') in range(len(ids)) else 0)
+    return dict(tipo=tipo,quem=quem,**({'objeto':item} if tipo=='segurar' else {}))
 GRAVES=('cortado','sem_personagem','tela_vazia','personagem_errado','lugar_errado')
 
 def valida_roteiro(r):
@@ -105,7 +122,21 @@ def valida_estilo(s,roteiro,elenco):
             else: p.pop('ate',None)
         if len(ps)==2 and abs(ps[0]['x']-ps[1]['x'])<.8: ps[0]['x'],ps[1]['x']=-.6,.6;[p.pop('ate',None) for p in ps]
         if not ps: ps=[dict(id=quem_aparece(cena['texto'],roteiro,elenco,anterior),expr='neutral',x=0.0)]
-        anterior=ps[0]['id'];x['personagens']=ps
+        anterior=ps[0]['id']
+        if len(ps)<2 and any(n!='segurar' and re.search(r,cena['texto'].lower()) for n,r in PISTAS):
+            outro=next((i for i in elenco if i!=ps[0]['id']),None)
+            if outro: ps.append(dict(id=outro,expr='neutral',x=.6))
+        x['personagens']=ps
+        G=gesto_da_cena(cena['texto'],x.pop('gesto',None),[p['id'] for p in ps])
+        if G:
+            x['gesto']=G
+            if x['camera'] in('close','alto'): x['camera']='medio'
+            if G['tipo']=='segurar': x['objetos']=[o for o in x['objetos'] if o!=G['objeto']]
+            else:
+                d=DISTANCIA[G['tipo']]
+                if ps[0]['x']>ps[1]['x']: ps[0]['x'],ps[1]['x']=d,-d
+                else: ps[0]['x'],ps[1]['x']=-d,d
+                for p in ps: p.pop('ate',None)
     return c
 
 def elenco_reserva(roteiro,dia):
@@ -127,7 +158,7 @@ def criar(historico,dia):
     pede1=f"""Crie um roteiro NOVO. Títulos já usados (não repetir o tema): {historico.get('titulos',[])[-40:]}.
 Formato: {{"titulo":"","final":"frase final em forma de pergunta","personagens":[{{"id":"mae","descricao":""}}],"cenas":[{{"texto":"narração da cena","local":"um de {LOCAIS}"}}]}}
 8 a 10 cenas, 130 a 170 palavras no total, no máximo 2 personagens por cena. O cenário é simples: os únicos objetos que existem são {OBJ}; a narração não pode depender de outro objeto, de animal, de veículo nem de ação que um boneco em pé ou andando não consiga mostrar.
-{MOTOR_LIMITES}Escreva a narração de um jeito que não peça para ver essas ações (nada de "toca o ombro", "segura a mão", "abre a caixa"): prefira sentimentos, lembranças, falas e chegadas ou saídas andando.
+{MOTOR_LIMITES}Use 2 ou 3 desses gestos nos momentos mais emocionantes, escrevendo com clareza (ex.: "põe a mão no ombro", "os dois se abraçam", "segura a foto"). Não narre outras ações (nada de "abre a caixa" ou "senta").
 Em "descricao" diga idade aproximada, cabelo e roupa de cada personagem. Sem morte violenta, sem automutilação, sem marcas ou pessoas reais."""
     roteiro=None;erro=''
     for _ in range(3):
@@ -147,7 +178,8 @@ Formato: {{"elenco":{{"id":{{"jacket":"#rrggbb","pants":"#rrggbb","boots":"#rrgg
 Roteiro: {json.dumps(roteiro,ensure_ascii=False)}"""
     pede4=lambda el:f"""Escolha o estilo de cada cena, na mesma ordem e quantidade ({len(roteiro['cenas'])}).
 Formato: {{"estilo":"resumo do estilo escolhido","cenas":[{{"local":"{'|'.join(LOCAIS)}","luz":"{'|'.join(LUZ)}","camera":"{'|'.join(CAM)}",
-"objetos":["{'|'.join(OBJ)}"],"personagens":[{{"id":"","expr":"{'|'.join(EXPR)}","depois":null,"x":-0.6,"ate":null,"chora":false}}]}}]}}
+"objetos":["{'|'.join(OBJ)}"],"personagens":[{{"id":"","expr":"{'|'.join(EXPR)}","depois":null,"x":-0.6,"ate":null,"chora":false}}],"gesto":null}}]}}
+"gesto" é null ou {{"tipo":"{'|'.join(GESTOS)}","quem":0,"objeto":"um de {NA_MAO}, só em segurar"}}; "quem" é a posição (0 ou 1) na lista de personagens. ombro, maos e abraco precisam de dois personagens.
 x vai de -0.8 a 0.8; com duas pessoas use -0.6 e 0.6. Elenco: {list(el)}. Roteiro: {json.dumps(roteiro,ensure_ascii=False)}"""
     def faz2(extra=''): return valida_elenco(pergunta(PAPEIS[2],pede2+extra))
     def faz4(el,extra=''):
@@ -187,7 +219,7 @@ def verificar(folha,titulo,cenas):
 Narração por cena: {json.dumps([c['texto'] for c in cenas],ensure_ascii=False)}
 {MOTOR_LIMITES}Isso é o estilo do vídeo e NÃO é defeito.
 Em "graves" coloque só: "cortado" (rosto cortado pela borda ou escondido), "sem_personagem" (nenhum boneco na cena), "tela_vazia", "personagem_errado" (idade ou gênero claramente trocado, ex.: criança de cabelo grisalho) ou "lugar_errado" (ex.: narração diz parque e a imagem é a cozinha).
-Gesto que não aparece, objeto fora da mão, lágrima a mais ou detalhe de atuação vão em "observacoes". Se não houver defeito grave, devolva "graves": [].
+Gesto imperfeito, objeto fora da mão, lágrima a mais ou detalhe de atuação vão em "observacoes". Se não houver defeito grave, devolva "graves": [].
 Formato: {{"graves":[{{"cena":1,"tipo":"{'|'.join(GRAVES)}","motivo":""}}],"observacoes":[""]}}""",imagem=folha)
     assert 'graves' in r,'resposta sem a lista de defeitos'
     return julgar(r)

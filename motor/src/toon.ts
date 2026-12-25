@@ -438,6 +438,28 @@ export type FrontOpts = {
   prop?: Prop; tilt?: number; headTilt?: number; wave?: number;
   /** canvas angle the key light comes FROM (painted crescent + thick outline side) */
   light?: number; facing?: -1 | 0 | 1; seed?: number;
+  gesto?: Gesto;
+};
+/** braços que saem da pose parada. maos: alvo de cada braço [esquerdo, direito] em unidades do desenho (null = braço solto);
+ *  t vai de 0 (solto) a 1 (no alvo); objeto é desenhado entre as mãos */
+export type Gesto = { maos: [P2 | null, P2 | null]; t: number; objeto?: string };
+/** altura (y) do ombro, do peito e do quadril de um boneco parado desse porte */
+export const marcos = (o: Outfit) => {
+  const Bd = BUILD[o.build ?? "adult"], HH = 2 * headBlob(1, Bd.a, 0).b;
+  const bot = 975 - Bd.legs * HH, chin = bot - Bd.torso * HH;
+  return { ombro: chin + 0.08 * HH, peito: chin + 0.5 * HH, quadril: bot - 0.05 * HH, meia: (Bd.tw / 2) * Bd.a };
+};
+const itemNaMao = (p: Pen, nome: string, x: number, y: number, u: number) => {
+  const ret = (dx: number, dy: number, w: number, h: number, c: string) =>
+    p.poly([[x + (dx - w / 2) * u, y + (dy - h / 2) * u], [x + (dx + w / 2) * u, y + (dy - h / 2) * u], [x + (dx + w / 2) * u, y + (dy + h / 2) * u], [x + (dx - w / 2) * u, y + (dy + h / 2) * u]], c, 2.2 * u);
+  if (nome === "xicara") { ret(0, -6, 24, 26, "#ffffff"); p.arc(x + 13 * u, y - 6 * u, 7 * u, 8 * u, 270, 450, 3 * u); }
+  else if (nome === "carta") { ret(0, -8, 52, 34, "#fff8e8"); p.dot(x, y - 8 * u, 5 * u, "#c0353a"); }
+  else if (nome === "foto") { ret(0, -14, 46, 54, "#6b4630"); ret(0, -14, 34, 42, "#ffd9b0"); }
+  else if (nome === "caixa") { ret(0, -6, 80, 46, "#c99067"); ret(0, -32, 86, 12, "#a8724a"); }
+  else if (nome === "telefone") { ret(0, -12, 24, 44, "#221f2e"); ret(0, -12, 17, 34, "#7fd0ff"); }
+  else if (nome === "flores") {
+    for (const [dx, dy, c] of [[0, -48, "#e2453c"], [-16, -36, "#ffd34d"], [16, -35, "#9b6fd0"]] as const) { p.stroke([[x, y], [x + dx * u, y + dy * u]], 3 * u, "#4d7a3a"); p.ell(x + dx * u, y + dy * u, 10 * u, 10 * u, c, 2 * u); }
+  }
 };
 
 const footStroke = (p: Pen, a: P2, b: P2, w: number, col: string) => {
@@ -447,7 +469,7 @@ const footStroke = (p: Pen, a: P2, b: P2, w: number, col: string) => {
 
 export const bodyFront = (p: Pen, o: Outfit, opts: FrontOpts) => {
   const { phase = 0, expr = "neutral", mode = "march", look = 0, blink = false, lift = 60, prop = null, tilt = 0, headTilt = 0, wave,
-    light = DEF_LIGHT, facing = 0, seed = 1 } = opts;
+    light = DEF_LIGHT, facing = 0, seed = 1, gesto } = opts;
   const Bd = BUILD[o.build ?? "adult"], skin = o.skin ?? SKIN, two = Math.PI * 2, lid = lidOf(blink);
   const H = headBlob(seed, Bd.a, facing), W = 2 * H.a, HH = 2 * H.b, u = W / 100;
   const tall = (1 + Bd.torso + Bd.legs) * HH, sole = 975;
@@ -531,6 +553,15 @@ export const bodyFront = (p: Pen, o: Outfit, opts: FrontOpts) => {
       arms.push({ pts: [S, E, Hd], front: true });
     } else arms.push({ pts: hang(1, sw), front: false });
   }
+  if (gesto && mode === "stand") {
+    ([-1, 1] as const).forEach((side, i) => {
+      const alvo = gesto.maos[i];
+      if (!alvo) return;
+      const [S, E0, H0] = hang(side, 0), Hd = lerp2(H0, alvo, gesto.t);
+      const E: P2 = lerp2(E0, [(S[0] + alvo[0]) / 2 + (gesto.objeto ? side * 24 * u : 0), (S[1] + alvo[1]) / 2 + 26 * u], gesto.t);
+      arms[i] = { pts: [S, E, Hd], front: true };
+    });
+  }
   const drawArm = (a: Arm) => { p.stroke(curve(a.pts[0], a.pts[1], a.pts[2]), 5.2 * u, armCol); p.dot(a.pts[2][0], a.pts[2][1], 5.5 * u); };
   // behind the body: rifle, sword, arms
   if (rifle) {
@@ -571,7 +602,11 @@ export const bodyFront = (p: Pen, o: Outfit, opts: FrontOpts) => {
     p.inkRing(tp, ow, thick);
   }
   // in front of the body: hands holding props
-  for (const a of arms) if (a.front) {
+  if (gesto?.objeto && mode === "stand") {
+    const [a, b] = [arms[0].pts[2], arms[1].pts[2]];
+    for (const m of arms) if (m.front) drawArm(m);
+    if (gesto.t > 0.5) { itemNaMao(p, gesto.objeto, (a[0] + b[0]) / 2, (a[1] + b[1]) / 2, u); for (const h of [a, b]) p.dot(h[0], h[1], 5.5 * u); }
+  } else for (const a of arms) if (a.front) {
     drawArm(a);
     const [hx, hy] = a.pts[2];
     if (prop === "icecream") {
