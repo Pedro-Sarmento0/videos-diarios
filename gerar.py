@@ -36,7 +36,8 @@ def main():
     total=sum(c['frames'] for c in todas)/FPS
     inicios=[sum(c['frames'] for c in todas[:i])/FPS for i in range(len(todas))]
     mus=os.path.join(tmp,'m.wav');audio.musica(total,dia%2,mus)
-    mix=os.path.join(tmp,'mix.m4a');audio.mixar(total,inicios,narr,mus,mix)
+    amb=os.path.join(tmp,'a.wav');audio.ambiente(total,[(i,c['frames']/FPS,c['local'],c.get('clima','limpo'),c['luz']) for i,c in zip(inicios,todas)],amb)
+    mix=os.path.join(tmp,'mix.m4a');audio.mixar(total,inicios,narr,mus,mix,amb)
     subprocess.run(['ffmpeg','-y','-loglevel','error','-i',mudo,'-i',mix,'-map','0:v:0','-map','1:a:0','-vf','scale=1080:1920:flags=lanczos',
         '-c:v','libx264','-crf','22','-pix_fmt','yuv420p','-c:a','copy','-shortest','-movflags','+faststart',saida],check=True)
     # folha com um quadro do meio de cada cena, para o verificador final

@@ -17,7 +17,7 @@ export type Build = "adult" | "stout" | "kid";
 export type Outfit = {
   jacket: string; pants: string; boots: string; hat?: string | null; belt?: string | null; buttons?: string; rifle?: boolean;
   sash?: string; sword?: boolean; moustache?: string; skin?: string; head?: number; cap?: string; hair?: string; dress?: string;
-  build?: Build; cabelo?: Cabelo;
+  build?: Build; cabelo?: Cabelo; estampa?: "lisa" | "listras" | "flores" | "xadrez"; oculos?: boolean;
 };
 export type Cabelo = "curto" | "longo" | "coque" | "rabo" | "cacheado" | "calvo";
 type P2 = [number, number];
@@ -647,6 +647,19 @@ export const bodyFront = (p: Pen, o: Outfit, opts: FrontOpts) => {
         p.poly([[xc - 3.5 * u, yc - 3.5 * u], [xc + 3.5 * u, yc - 3.5 * u], [xc + 3.5 * u, yc + 3.5 * u], [xc - 3.5 * u, yc + 3.5 * u]], "#d9dde0", 1.5 * u);
       }
       if (o.sash) p.band([[tcx - 1.3 * T.a, torsoBot - 0.32 * HH], [tcx + 1.3 * T.a, torsoBot - 0.32 * HH]], o.sash, 0.13 * HH, 1.8 * u);
+      const clara = mix(o.jacket, "#ffffff", 0.45), x0 = tcx - 1.2 * T.a, larg = 2.4 * T.a;
+      if (o.estampa === "listras" || o.estampa === "xadrez")
+        for (let y = chin + 0.22 * HH; y < torsoBot; y += 0.17 * HH) p.stroke([[x0, y], [x0 + larg, y]], 3.2 * u, clara);
+      if (o.estampa === "xadrez") for (let x = x0 + 14 * u; x < x0 + larg; x += 19 * u) p.stroke([[x, chin - 0.1 * HH], [x, torsoBot]], 2.4 * u, clara);
+      if (o.estampa === "flores") for (let i = 0; i < 24; i++) {
+        const x = x0 + ((i % 6) + (Math.floor(i / 6) % 2) * 0.5) * (larg / 6), y = chin + (Math.floor(i / 6) + 0.7) * 0.22 * HH;
+        p.dot(x, y, 4.2 * u, clara); p.dot(x, y, 1.6 * u, "#ffd34d");
+      }
+      if (!o.sash && !o.belt) {
+        p.stroke([[x0, torsoBot - 0.16 * HH], [x0 + larg, torsoBot - 0.16 * HH]], 4 * u, shade(o.jacket, 0.6)); // barra
+        p.stroke([[tcx + 0.2 * T.a, chin + 0.58 * HH], [tcx + 0.62 * T.a, chin + 0.56 * HH]], 1.8 * u, shade(o.jacket, 0.55)); // bolso
+        for (const s of [-1, 1]) p.poly([[tcx, chin + 0.16 * HH], [tcx + s * 24 * u, chin - 0.02 * HH], [tcx + s * 28 * u, chin + 0.2 * HH]], clara, 1.8 * u); // gola
+      }
       for (let i = 0; i < 4; i++) {
         const y = chin + 0.12 * HH + i * 0.2 * HH;
         if (o.sash && Math.abs(y - (torsoBot - 0.32 * HH)) < 0.08 * HH) continue;
@@ -694,6 +707,12 @@ export const bodyFront = (p: Pen, o: Outfit, opts: FrontOpts) => {
   if (!temCabelo(o) || o.hat !== "hair") hatOn(p, o, hp, H, 300, hc, light, seed, facing, false);
   const brim = !!o.hat && o.hat !== "hair" && o.hat !== "bonnet" && o.hat !== "cap";
   faceFront(p, 300, hc, W, expr, facing, look, lid, brim, skin, o.moustache, o.build === "stout");
+  // bochechas e óculos
+  for (const s of [-1, 1]) p.ell(300 + s * 25 * u, hc + 14 * u, 6 * u, 3.6 * u, "rgba(232,110,110,.32)", 0);
+  if (o.oculos) {
+    for (const s of [-1, 1]) { p.ell(300 + s * 13 * u, hc, 11 * u, 10 * u, "rgba(200,230,255,.18)", 2.4 * u); p.stroke([[300 + s * 24 * u, hc - u], [300 + s * 45 * u, hc - 5 * u]], 2.2 * u); }
+    p.stroke([[300 - 2 * u, hc - 2 * u], [300 + 2 * u, hc - 2 * u]], 2.2 * u);
+  }
   p.rot = null;
 };
 

@@ -9,11 +9,11 @@ import { ToneMappingEffect, ToneMappingMode } from "postprocessing";
 import { InkPass, NOINK } from "./ink";
 import { LensBlur } from "./lensblur";
 import { Pen, bodyFront, marcos, Gesto, Outfit, Expr } from "./toon";
-import { mundo, objetos, ceu, LUZES, Local, Luz } from "./mundo";
+import { mundo, objetos, tempo, FORA, ceu, tex, LUZES, Local, Luz, Clima } from "./mundo";
 
 export const FPS = 24;
 export type Ator = { id: string; expr: Expr; depois?: Expr; x: number; ate?: number; chora?: boolean };
-export type Cena = { local: Local; luz: Luz; camera: "geral" | "medio" | "close" | "alto"; frames: number; personagens: Ator[]; objetos: string[]; gesto?: { tipo: "ombro" | "maos" | "abraco" | "segurar"; quem: number; objeto?: string } };
+export type Cena = { local: Local; luz: Luz; clima?: Clima; camera: "geral" | "medio" | "close" | "alto"; frames: number; personagens: Ator[]; objetos: string[]; gesto?: { tipo: "ombro" | "maos" | "abraco" | "segurar"; quem: number; objeto?: string } };
 export type Historia = { elenco: Record<string, Outfit>; cenas: Cena[] };
 
 const SU = 0.00216; // metros por unidade do desenho (600 x 1000, sola em y = 975)
@@ -56,20 +56,33 @@ const desenha = (c: Card, o: Outfit, a: Ator, i: number, u: number, seg: number,
 };
 const TINTA: Record<Luz, string> = { dia: "rgba(255,240,220,0)", tarde: "rgba(255,130,60,.16)", noite: "rgba(30,45,120,.30)" };
 
+/** gente passando ao fundo: [z, velocidade em m/s, ponto de partida] */
+const PASSAGEM: Partial<Record<Local, [number, number, number][]>> = {
+  rua: [[-2.2, 0.55, 1], [-2.45, -0.4, 5]], ponto: [[-1.6, 0.45, 0.5]], praca: [[-3.2, 0.4, 2], [-5.5, -0.5, 6]], parque: [[-3.4, -0.45, 3]],
+};
+const POVO: Outfit[] = [
+  { jacket: "#2f8f6a", pants: "#3b3f52", boots: "#4a3426", cabelo: "curto", hair: "#2a1a14", skin: "#c99067", estampa: "listras" },
+  { jacket: "#d9567a", pants: "#3b3f52", boots: "#4a3426", cabelo: "rabo", hair: "#3a2418", dress: "#5a8fc2", estampa: "flores" },
+  { jacket: "#e8b45a", pants: "#3b5b9a", boots: "#f4f1ea", cabelo: "cacheado", hair: "#241a20", skin: "#8d5a3c", build: "kid" },
+];
+
 const Palco: React.FC<{ h: Historia; n: number; f: number }> = ({ h, n, f }) => {
   const c = h.cenas[n];
   const { camera, scene, gl } = useThree();
   const set = useMemo(() => {
     const root = new THREE.Group();
-    root.add(mundo(c.local, c.luz));
+    root.add(mundo(c.local, c.luz, c.clima), tempo(c.clima ?? "limpo", FORA.includes(c.local)));
     const obj = objetos(c.objetos); obj.position.set(c.personagens.length === 1 ? c.personagens[0].x + 0.72 : 0, 0, c.personagens.length ? 0.45 : 0.55); root.add(obj);
     const cards = c.personagens.map(() => { const k = card(), s = sombra(); root.add(k.mesh, s); return { k, s }; });
-    const L = LUZES[c.luz];
+    const chuva = c.clima === "chuva" && FORA.includes(c.local);
+    const povo = (PASSAGEM[c.local] ?? []).map(([z, vel, ini], i) => { const k = card(), s = sombra(); root.add(k.mesh, s); return { k, s, z, vel, ini, o: POVO[(n + i) % POVO.length] }; });
+    const L = chuva ? { ...LUZES[c.luz], ceu: ["#4d566e", "#9aa3b6"] as [string, string], solI: LUZES[c.luz].solI * 0.5 } : LUZES[c.luz];
     const sol = new THREE.DirectionalLight(L.sol, L.solI); sol.position.set(...L.pos); sol.castShadow = true;
     sol.shadow.mapSize.set(1024, 1024); Object.assign(sol.shadow.camera, { left: -7, right: 7, top: 7, bottom: -7 }); sol.shadow.normalBias = 0.03;
     root.add(sol, new THREE.HemisphereLight(L.amb, "#8a6a60", L.ambI));
     if (c.luz === "noite") { const q = new THREE.PointLight("#ffb35c", 9, 9); q.position.set(-0.8, 2.3, -0.6); root.add(q); }
-    return { root, cards, fundo: ceu(c.luz) };
+    const fundo = chuva ? tex(64, 512, (g) => { const gr = g.createLinearGradient(0, 0, 0, 320); gr.addColorStop(0, L.ceu[0]); gr.addColorStop(1, L.ceu[1]); g.fillStyle = gr; g.fillRect(0, 0, 64, 512); }) : ceu(c.luz);
+    return { root, cards, povo, fundo };
   }, [n]);
   const fx = useMemo(() => ({
     ink: new InkPass(scene, camera as THREE.PerspectiveCamera),
@@ -79,6 +92,7 @@ const Palco: React.FC<{ h: Historia; n: number; f: number }> = ({ h, n, f }) => 
 
   const u = f / c.frames, seg = f / FPS;
   scene.background = set.fundo;
+  set.root.traverse((o) => o.userData.anim?.(seg));
   const xs = c.personagens.map((a) => a.x + ((a.ate ?? a.x) - a.x) * suave(u / 0.6));
   c.personagens.forEach((a, i) => {
     const o = h.elenco[a.id], { k, s } = set.cards[i];
@@ -101,6 +115,12 @@ const Palco: React.FC<{ h: Historia; n: number; f: number }> = ({ h, n, f }) => 
       if (i === G.quem) { k.mesh.position.z = 0.06; s.position.z = 0.06; }
     }
     desenha(k, o, a, i, u, seg, TINTA[c.luz], g);
+  });
+
+  set.povo.forEach((q, i) => {
+    const x = Math.sign(q.vel) * (-3.5 + ((seg * Math.abs(q.vel) + q.ini) % 7));
+    q.k.mesh.position.set(x, 0, q.z); q.s.position.set(x, 0.015, q.z);
+    desenha(q.k, q.o, { id: "", expr: "smile", x: 0, ate: 1 }, i + 3, 0, seg, TINTA[c.luz]);
   });
 
   // câmera: enquadra, aproxima devagar o tempo todo e desliza no começo da cena

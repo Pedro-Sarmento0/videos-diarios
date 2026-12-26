@@ -2,7 +2,7 @@
 1 roteirista · 2 personagens · 3 revisor · 4 estilo · 5 supervisor · 6 juiz · 7 verificador final."""
 import os,re,json,time,base64,urllib.request,urllib.error
 API='https://generativelanguage.googleapis.com/v1beta/'
-LOCAIS=('cozinha','sala','quarto','porta','rua','parque'); LUZ=('dia','tarde','noite'); CAM=('geral','medio','close','alto')
+LOCAIS=('cozinha','sala','quarto','porta','rua','parque','quintal','praca','ponto','hospital','escola','igreja'); CLIMAS=('limpo','chuva','vento'); ESTAMPAS=('lisa','listras','flores','xadrez'); LUZ=('dia','tarde','noite'); CAM=('geral','medio','close','alto')
 EXPR=('neutral','sad','smile','smile_closed','nervous','relief','shock','pained','stern','laugh','grin')
 OBJ=('xicara','carta','bolo','flores','telefone','foto','caixa','mala','bicicleta')
 _modelo=None;_ultima=0.;_nomes=[]
@@ -104,6 +104,8 @@ def valida_elenco(e):
             if not cor(p.get(k)): p.pop(k,None)
         # todo mundo tem cabelo; chapéu só se for boné, touca ou cartola
         if p.get('cabelo') not in CABELOS: p['cabelo']='curto'
+        if p.get('estampa') not in ESTAMPAS: p['estampa']='lisa'
+        p['oculos']=p.get('oculos') is True
         if p.get('hat') not in('cap','bonnet','tophat'): p['hat']=None
         if p.get('build') not in('adult','stout','kid'): p['build']='adult'
         if p['hat']=='cap': p.setdefault('cap',p['jacket'])
@@ -123,6 +125,10 @@ def valida_estilo(s,roteiro,elenco):
         if x.get('local') not in LOCAIS: x['local']=cena.get('local') if cena.get('local') in LOCAIS else 'sala'
         if x.get('luz') not in LUZ: x['luz']='tarde'
         if x.get('camera') not in CAM: x['camera']='medio'
+        t=cena['texto'].lower()
+        if re.search(r'\bchuva|chov|temporal',t): x['clima']='chuva'
+        elif re.search(r'\bvento|ventania',t): x['clima']='vento'
+        elif x.get('clima') not in CLIMAS: x['clima']='limpo'
         x['objetos']=[o for o in x.get('objetos',[]) if o in OBJ][:3];ps=x.get('personagens',[])[:2]
         ps=[p for p in ps if isinstance(p,dict) and p.get('id') in elenco]
         for p in ps:
@@ -168,7 +174,7 @@ def criar(historico,dia):
     rel=[]
     pede1=f"""Crie um roteiro NOVO. Títulos já usados (não repetir o tema): {historico.get('titulos',[])[-40:]}.
 Formato: {{"titulo":"","final":"frase final em forma de pergunta","personagens":[{{"id":"mae","descricao":""}}],"cenas":[{{"texto":"narração da cena","local":"um de {LOCAIS}"}}]}}
-8 a 10 cenas, 130 a 170 palavras no total, no máximo 2 personagens por cena. O cenário é simples: os únicos objetos que existem são {OBJ}; a narração não pode depender de outro objeto, de animal, de veículo nem de ação que um boneco em pé ou andando não consiga mostrar.
+8 a 10 cenas, 130 a 170 palavras no total, no máximo 2 personagens por cena. Os cenários são casa brasileira e bairro ({', '.join(LOCAIS)}; praca tem chafariz e igreja ao fundo, ponto é ponto de ônibus) e pode haver chuva ou vento: varie o lugar ao longo da história. Os objetos que os bonecos podem usar são {OBJ}; a narração não pode depender de outro objeto, de animal, de veículo nem de ação que um boneco em pé ou andando não consiga mostrar.
 {MOTOR_LIMITES}Use 2 ou 3 desses gestos nos momentos mais emocionantes, escrevendo com clareza (ex.: "põe a mão no ombro", "os dois se abraçam", "segura a foto"). Não narre outras ações (nada de "abre a caixa" ou "senta").
 Em "descricao" diga idade aproximada, cabelo e roupa de cada personagem. Sem morte violenta, sem automutilação, sem marcas ou pessoas reais."""
     roteiro=None;erro=''
@@ -185,10 +191,10 @@ Em "descricao" diga idade aproximada, cabelo e roupa de cada personagem. Sem mor
     except Exception as e: rel.append(f'Agente 6 (juiz) retirou o revisor hoje: {e}')
 
     pede2=f"""Crie o elenco deste roteiro, uma entrada para cada id em "personagens", seguindo a "descricao" (idade, cabelo, roupa; criança usa build "kid"; todas as cores preenchidas). Não repita estes visuais: {historico.get('visuais',[])[-12:]}.
-Formato: {{"elenco":{{"id":{{"jacket":"#rrggbb","pants":"#rrggbb","boots":"#rrggbb","hair":"#rrggbb","cabelo":"curto|longo|coque|rabo|cacheado|calvo","hat":"cap|bonnet|tophat|null","dress":"#rrggbb ou null","skin":"#rrggbb ou null","build":"adult|stout|kid"}}}}}}
+Formato: {{"elenco":{{"id":{{"jacket":"#rrggbb","pants":"#rrggbb","boots":"#rrggbb","hair":"#rrggbb","cabelo":"curto|longo|coque|rabo|cacheado|calvo","hat":"cap|bonnet|tophat|null","estampa":"lisa|listras|flores|xadrez","oculos":false,"dress":"#rrggbb ou null","skin":"#rrggbb ou null","build":"adult|stout|kid"}}}}}}
 Roteiro: {json.dumps(roteiro,ensure_ascii=False)}"""
     pede4=lambda el:f"""Escolha o estilo de cada cena, na mesma ordem e quantidade ({len(roteiro['cenas'])}).
-Formato: {{"estilo":"resumo do estilo escolhido","cenas":[{{"local":"{'|'.join(LOCAIS)}","luz":"{'|'.join(LUZ)}","camera":"{'|'.join(CAM)}",
+Formato: {{"estilo":"resumo do estilo escolhido","cenas":[{{"local":"{'|'.join(LOCAIS)}","luz":"{'|'.join(LUZ)}","camera":"{'|'.join(CAM)}","clima":"limpo|chuva|vento",
 "objetos":["{'|'.join(OBJ)}"],"personagens":[{{"id":"","expr":"{'|'.join(EXPR)}","depois":null,"x":-0.6,"ate":null,"chora":false}}],"gesto":null}}]}}
 "gesto" é null ou {{"tipo":"{'|'.join(GESTOS)}","quem":0,"objeto":"um de {NA_MAO}, só em segurar"}}; "quem" é a posição (0 ou 1) na lista de personagens. ombro, maos e abraco precisam de dois personagens.
 x vai de -0.8 a 0.8; com duas pessoas use -0.6 e 0.6. Elenco: {list(el)}. Roteiro: {json.dumps(roteiro,ensure_ascii=False)}"""

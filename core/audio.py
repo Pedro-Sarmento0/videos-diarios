@@ -37,7 +37,44 @@ def musica(total,semente,saida):
     a*=.5/np.abs(a).max();a[-sr*2:]*=np.linspace(1,0,sr*2)
     with wave.open(saida,'wb') as w:
         w.setnchannels(1);w.setsampwidth(2);w.setframerate(sr);w.writeframes((a*32767).astype(np.int16).tobytes())
-def mixar(total,inicios,narr,mus,saida):
+FORA=('porta','rua','parque','quintal','praca','ponto')
+def ambiente(total,trechos,saida):
+    """sons de cada lugar, sintetizados. trechos = [(início, duração, local, clima, luz)]"""
+    sr=44100;a=np.zeros(int(sr*total)+sr);rng=np.random.default_rng(7)
+    def suaviza(x,k): return np.convolve(x,np.ones(k)/k,'same')
+    for ini,dur,local,clima,luz in trechos:
+        n=int(sr*dur);t=np.arange(n)/sr;s=np.zeros(n)
+        def toque(quando,som,ganho):
+            p=int(quando*sr);e=min(n,p+len(som))
+            if p<n: s[p:e]+=ganho*som[:e-p]
+        def bipe(f0,f1,d,decai=0.):
+            m=int(sr*d);u=np.arange(m)/sr;f=np.linspace(f0,f1,m)
+            return np.sin(2*np.pi*np.cumsum(f)/sr)*np.sin(np.pi*np.arange(m)/m)*np.exp(-decai*u)
+        fora=local in FORA
+        if clima=='chuva':
+            r=rng.standard_normal(n);s+=(r-suaviza(r,6))*(.10 if fora else .045)+suaviza(rng.standard_normal(n),60)*(.25 if fora else .1)
+        if clima=='vento' and fora: s+=suaviza(rng.standard_normal(n),220)*(1.1+.8*np.sin(2*np.pi*.35*t))
+        if local in('rua','ponto'):
+            s+=suaviza(rng.standard_normal(n),300)*(.9+.6*np.sin(2*np.pi*.22*t+1))
+        if local=='praca': r=rng.standard_normal(n);s+=(r-suaviza(r,3))*.018
+        if fora and clima!='chuva':
+            if luz=='noite':
+                for q in np.arange(.2,dur,.75):
+                    for j in range(4): toque(q+j*.05,bipe(4300,4300,.03),.035)
+            else:
+                for q in np.arange(.5,dur,1.7):
+                    for j in range(int(rng.integers(2,5))): toque(q+j*.13,bipe(2600,4100,.09),.06)
+        if local in('cozinha','sala','quarto','escola'):
+            for q in np.arange(.5,dur,1.0): toque(q,bipe(1900,1700,.025,90),.12)
+        if local=='hospital':
+            for q in np.arange(.4,dur,1.1): toque(q,bipe(960,960,.12),.07)
+        if local=='igreja': toque(.3,bipe(523,523,2.8,1.4)+.5*bipe(1244,1244,2.8,2.2),.09)
+        f=min(n//2,int(sr*.25));s[:f]*=np.linspace(0,1,f);s[-f:]*=np.linspace(1,0,f)
+        p=int(sr*ini);a[p:p+n]+=s
+    a=np.clip(a[:int(sr*total)],-1,1)
+    with wave.open(saida,'wb') as w:
+        w.setnchannels(1);w.setsampwidth(2);w.setframerate(sr);w.writeframes((a*32767).astype(np.int16).tobytes())
+def mixar(total,inicios,narr,mus,saida,amb=None):
     """inicios[i] = segundo em que a fala i começa ; narr = [(arq,dur)] ; mus = wav da música"""
     ent=['-i',mus];filt=[];rotulos=[]
     falas=[(ini,a) for ini,(a,d) in zip(inicios,narr) if a]
@@ -47,7 +84,10 @@ def mixar(total,inicios,narr,mus,saida):
     if falas:
         filt.append(''.join(rotulos)+f'amix=inputs={len(falas)}:normalize=0:duration=longest[voz]')
         filt.append('[0:a]volume=.30[m]')
-        filt.append('[m][voz]amix=inputs=2:normalize=0:duration=first[mx]');filt.append('[mx]loudnorm=I=-16:TP=-1.5[saida]')
+        base=['[m]','[voz]'];alvo=-16
     else:
-        filt.append('[0:a]loudnorm=I=-18:TP=-1.5[saida]')
+        filt.append('[0:a]volume=1[m]');base=['[m]'];alvo=-18
+    if amb:
+        ent+=['-i',amb];filt.append(f'[{len(falas)+1}:a]volume=.55[amb]');base.append('[amb]')
+    filt.append(''.join(base)+f'amix=inputs={len(base)}:normalize=0:duration=first[mx]');filt.append(f'[mx]loudnorm=I={alvo}:TP=-1.5[saida]')
     subprocess.run(['ffmpeg','-y','-loglevel','error',*ent,'-filter_complex',';'.join(filt),'-map','[saida]','-t',f'{total:.2f}','-ac','2',saida],check=True)
