@@ -2,8 +2,8 @@
 import re
 from historias import HISTORIAS
 EXP=dict(neutro='neutral',triste='sad',feliz='smile',brava='stern',surpresa='shock',alivio='relief')
-ELENCO=dict(mae=dict(jacket='#8c3b4a',pants='#3b3f52',boots='#4a3426',dress='#c25a7a',hair='#b9b4c0',hat='hair',build='stout'),
-    filha=dict(jacket='#f08a2c',pants='#3b5b9a',boots='#f4f1ea',hair='#3a2418',hat='hair'))
+ELENCO=dict(mae=dict(jacket='#8c3b4a',pants='#3b3f52',boots='#4a3426',dress='#c25a7a',hair='#b9b4c0',cabelo='coque',build='stout'),
+    filha=dict(jacket='#f08a2c',pants='#3b5b9a',boots='#f4f1ea',hair='#3a2418',cabelo='longo'))
 OBJ=dict(bilhete='carta',papel='carta',carta='carta',foto='foto',telefone='telefone',caixa='caixa',bolo='bolo',flores='flores',mala='mala')
 def historia(n):
     H=HISTORIAS[n-1];cenas=[]

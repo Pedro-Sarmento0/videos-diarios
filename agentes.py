@@ -83,6 +83,15 @@ def valida_roteiro(r):
     assert r['titulo'] and r['final'];c=r['cenas'];assert 7<=len(c)<=11,'precisa de 7 a 11 cenas'
     n=sum(len(x['texto'].split()) for x in c);assert 100<=n<=210,f'narração com {n} palavras'
     return r
+CABELOS=('curto','longo','coque','rabo','cacheado','calvo')
+def cabelo_de(descricao):
+    """penteado pela descrição do personagem, para quando o agente não escolher"""
+    d=descricao.lower()
+    if re.search(r'careca|calvo',d): return 'calvo'
+    for nome,pista in(('coque',r'coque'),('rabo',r'rabo|preso'),('cacheado',r'cach|crespo'),('longo',r'longo|comprido')):
+        if re.search(pista,d): return nome
+    if re.search(r'\b(mulher|mãe|mae|av[óo]a?|avó|filha|neta|senhora|menina|moça|irmã|esposa|tia)\b',d): return 'coque' if re.search(r'idos|av[óo]|senhora',d) else 'longo'
+    return 'curto'
 def valida_elenco(e):
     """completa o que o agente deixou vazio, em vez de jogar o elenco todo fora"""
     e=e['elenco'];assert 1<=len(e)<=4
@@ -93,7 +102,9 @@ def valida_elenco(e):
             if not cor(p.get(k)): p[k]=padrao
         for k in('dress','skin','cap'):
             if not cor(p.get(k)): p.pop(k,None)
-        if p.get('hat') not in('hair','cap','bonnet','tophat'): p['hat']=None
+        # todo mundo tem cabelo; chapéu só se for boné, touca ou cartola
+        if p.get('cabelo') not in CABELOS: p['cabelo']='curto'
+        if p.get('hat') not in('cap','bonnet','tophat'): p['hat']=None
         if p.get('build') not in('adult','stout','kid'): p['build']='adult'
         if p['hat']=='cap': p.setdefault('cap',p['jacket'])
     return e
@@ -145,7 +156,7 @@ def elenco_reserva(roteiro,dia):
         d=(p.get('id','')+' '+p.get('descricao','')).lower()
         crianca=bool(re.search(r'crian|menin|net[oa]\b|garot|beb[eê]|\b([1-9]|1[0-2]) anos',d))
         idoso=not crianca and bool(re.search(r'idos|av[óô]|grisalh|velh|senhor',d))
-        e[p['id']]=dict(jacket=cores[(dia+i*2)%6],pants='#3b3f52',boots='#4a3426',hair='#b9b4c0' if idoso else ['#3a2418','#7a3b20'][(dia+i)%2],hat='hair',build='kid' if crianca else 'adult')
+        e[p['id']]=dict(jacket=cores[(dia+i*2)%6],pants='#3b3f52',boots='#4a3426',hair='#b9b4c0' if idoso else ['#3a2418','#7a3b20'][(dia+i)%2],hat=None,cabelo=cabelo_de(d),build='kid' if crianca else 'adult')
     return e
 def estilo_reserva(roteiro,elenco):
     ids=list(elenco)
@@ -174,14 +185,19 @@ Em "descricao" diga idade aproximada, cabelo e roupa de cada personagem. Sem mor
     except Exception as e: rel.append(f'Agente 6 (juiz) retirou o revisor hoje: {e}')
 
     pede2=f"""Crie o elenco deste roteiro, uma entrada para cada id em "personagens", seguindo a "descricao" (idade, cabelo, roupa; criança usa build "kid"; todas as cores preenchidas). Não repita estes visuais: {historico.get('visuais',[])[-12:]}.
-Formato: {{"elenco":{{"id":{{"jacket":"#rrggbb","pants":"#rrggbb","boots":"#rrggbb","hair":"#rrggbb","hat":"hair|cap|bonnet|tophat|null","dress":"#rrggbb ou null","skin":"#rrggbb ou null","build":"adult|stout|kid"}}}}}}
+Formato: {{"elenco":{{"id":{{"jacket":"#rrggbb","pants":"#rrggbb","boots":"#rrggbb","hair":"#rrggbb","cabelo":"curto|longo|coque|rabo|cacheado|calvo","hat":"cap|bonnet|tophat|null","dress":"#rrggbb ou null","skin":"#rrggbb ou null","build":"adult|stout|kid"}}}}}}
 Roteiro: {json.dumps(roteiro,ensure_ascii=False)}"""
     pede4=lambda el:f"""Escolha o estilo de cada cena, na mesma ordem e quantidade ({len(roteiro['cenas'])}).
 Formato: {{"estilo":"resumo do estilo escolhido","cenas":[{{"local":"{'|'.join(LOCAIS)}","luz":"{'|'.join(LUZ)}","camera":"{'|'.join(CAM)}",
 "objetos":["{'|'.join(OBJ)}"],"personagens":[{{"id":"","expr":"{'|'.join(EXPR)}","depois":null,"x":-0.6,"ate":null,"chora":false}}],"gesto":null}}]}}
 "gesto" é null ou {{"tipo":"{'|'.join(GESTOS)}","quem":0,"objeto":"um de {NA_MAO}, só em segurar"}}; "quem" é a posição (0 ou 1) na lista de personagens. ombro, maos e abraco precisam de dois personagens.
 x vai de -0.8 a 0.8; com duas pessoas use -0.6 e 0.6. Elenco: {list(el)}. Roteiro: {json.dumps(roteiro,ensure_ascii=False)}"""
-    def faz2(extra=''): return valida_elenco(pergunta(PAPEIS[2],pede2+extra))
+    def faz2(extra=''):
+        e=pergunta(PAPEIS[2],pede2+extra)
+        desc={p.get('id'):f"{p.get('id','')} {p.get('descricao','')}" for p in roteiro.get('personagens',[])}
+        for i,p in e.get('elenco',{}).items():
+            if p.get('cabelo') not in CABELOS: p['cabelo']=cabelo_de(desc.get(i,str(i)))
+        return valida_elenco(e)
     def faz4(el,extra=''):
         s=pergunta(PAPEIS[4],pede4(el)+extra,busca=True);rel.append(f"Agente 4 (estilo): {str(s.get('estilo',''))[:200]}")
         return valida_estilo(s,roteiro,el)
