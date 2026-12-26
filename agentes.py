@@ -239,7 +239,7 @@ def julgar(r):
 def verificar(folha,titulo,cenas):
     r=pergunta(PAPEIS[7],f"""A imagem mostra um quadro de cada cena, em ordem (da esquerda para a direita, de cima para baixo). Título: {titulo}.
 Narração por cena: {json.dumps([c['texto'] for c in cenas],ensure_ascii=False)}
-{MOTOR_LIMITES}Isso é o estilo do vídeo e NÃO é defeito.
+{MOTOR_LIMITES}Isso é o estilo do vídeo e NÃO é defeito. Gente, carros e animais ao fundo são figurantes: podem aparecer pela metade, na borda ou atrás dos personagens.
 Em "graves" coloque só: "cortado" (rosto cortado pela borda ou escondido), "sem_personagem" (nenhum boneco na cena), "tela_vazia", "personagem_errado" (idade ou gênero claramente trocado, ex.: criança de cabelo grisalho) ou "lugar_errado" (ex.: narração diz parque e a imagem é a cozinha).
 Gesto imperfeito, objeto fora da mão, lágrima a mais ou detalhe de atuação vão em "observacoes". Se não houver defeito grave, devolva "graves": [].
 Formato: {{"graves":[{{"cena":1,"tipo":"{'|'.join(GRAVES)}","motivo":""}}],"observacoes":[""]}}""",imagem=folha)
